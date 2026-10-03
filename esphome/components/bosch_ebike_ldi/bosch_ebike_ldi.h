@@ -32,6 +32,7 @@ class BoschEbikeLdi : public Component {
   void set_ambient_brightness_sensor(sensor::Sensor *s) { ambient_brightness_sensor_ = s; }
   void set_battery_soc_sensor(sensor::Sensor *s)        { battery_soc_sensor_ = s; }
   void set_odometer_sensor(sensor::Sensor *s)           { odometer_sensor_ = s; }
+  void set_energy_delivered_sensor(sensor::Sensor *s)   { energy_delivered_sensor_ = s; }
 
   void set_connected_sensor(binary_sensor::BinarySensor *s)         { connected_sensor_ = s; }
   void set_light_sensor(binary_sensor::BinarySensor *s)             { light_sensor_ = s; }
@@ -44,6 +45,9 @@ class BoschEbikeLdi : public Component {
   // ---- Called from NimBLE callback context ----
   void on_connect_state_change(bool connected);
   void on_live_data_notify(const uint8_t *data, size_t len);
+  // Battery data ID 0x009c (lifetime energy delivered, Wh), read over a
+  // short phone-style connection to the bike, see esphome/INSTRUCTIONS.md.
+  void on_energy_delivered_wh(uint32_t wh);
 
   void clear_bonding();
 
@@ -74,6 +78,8 @@ class BoschEbikeLdi : public Component {
   // Last decoded values (held across notifications since fields may be sparse)
   LiveData latest_;
   bool data_dirty_{false};
+  uint32_t energy_delivered_wh_{0};
+  bool energy_dirty_{false};
 
   // Sensors
   sensor::Sensor *speed_sensor_{nullptr};
@@ -82,6 +88,7 @@ class BoschEbikeLdi : public Component {
   sensor::Sensor *ambient_brightness_sensor_{nullptr};
   sensor::Sensor *battery_soc_sensor_{nullptr};
   sensor::Sensor *odometer_sensor_{nullptr};
+  sensor::Sensor *energy_delivered_sensor_{nullptr};
 
   binary_sensor::BinarySensor *connected_sensor_{nullptr};
   binary_sensor::BinarySensor *light_sensor_{nullptr};
@@ -92,6 +99,8 @@ class BoschEbikeLdi : public Component {
   binary_sensor::BinarySensor *bike_in_motion_sensor_{nullptr};
 
   void publish_decoded_();
+  // Lifetime-energy read cycle (pause LDI -> read -> resume), from loop().
+  void energy_loop_();
 };
 
 }  // namespace bosch_ebike_ldi

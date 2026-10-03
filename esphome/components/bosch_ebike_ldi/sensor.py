@@ -5,12 +5,14 @@ from esphome.components import sensor
 from esphome.const import (
     DEVICE_CLASS_BATTERY,
     DEVICE_CLASS_DISTANCE,
+    DEVICE_CLASS_ENERGY,
     DEVICE_CLASS_ILLUMINANCE,
     DEVICE_CLASS_POWER,
     DEVICE_CLASS_SPEED,
     STATE_CLASS_MEASUREMENT,
     STATE_CLASS_TOTAL_INCREASING,
     UNIT_KILOMETER,
+    UNIT_KILOWATT_HOURS,
     UNIT_LUX,
     UNIT_PERCENT,
     UNIT_WATT,
@@ -26,6 +28,7 @@ CONF_RIDER_POWER = "rider_power"
 CONF_AMBIENT_BRIGHTNESS = "ambient_brightness"
 CONF_BATTERY_SOC = "battery_soc"
 CONF_ODOMETER = "odometer"
+CONF_ENERGY_DELIVERED = "energy_delivered"
 
 UNIT_KMH = "km/h"
 UNIT_RPM = "rpm"
@@ -70,6 +73,16 @@ CONFIG_SCHEMA = cv.Schema(
             state_class=STATE_CLASS_TOTAL_INCREASING,
             icon="mdi:counter",
         ),
+        # Lifetime energy the battery has delivered. Not part of the LDI spec;
+        # read from Bosch's proprietary 0x0010 service over a short,
+        # phone-style connection to the bike (esphome/INSTRUCTIONS.md).
+        cv.Optional(CONF_ENERGY_DELIVERED): sensor.sensor_schema(
+            unit_of_measurement=UNIT_KILOWATT_HOURS,
+            accuracy_decimals=3,
+            device_class=DEVICE_CLASS_ENERGY,
+            state_class=STATE_CLASS_TOTAL_INCREASING,
+            icon="mdi:battery-arrow-down",
+        ),
     }
 )
 
@@ -80,6 +93,7 @@ _SETTERS = {
     CONF_AMBIENT_BRIGHTNESS: "set_ambient_brightness_sensor",
     CONF_BATTERY_SOC: "set_battery_soc_sensor",
     CONF_ODOMETER: "set_odometer_sensor",
+    CONF_ENERGY_DELIVERED: "set_energy_delivered_sensor",
 }
 
 

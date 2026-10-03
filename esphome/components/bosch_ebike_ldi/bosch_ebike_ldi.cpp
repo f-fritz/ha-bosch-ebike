@@ -39,6 +39,50 @@ const uint8_t LDI_LIVE_DATA_CHR_UUID128[16] = {
     0xe9, 0x11, 0xa2, 0xea, 0x21, 0xeb, 0x00, 0x00,
 };
 
+// Proprietary Bosch service carrying the battery's lifetime energy counter
+// (data ID 0x009c). Not part of the LDI spec; reverse-engineered from a Flow
+// app capture, see esphome/INSTRUCTIONS.md. 0000001x-eaa2-11e9-81b4-2a2ae2dbcce4.
+static const uint8_t LEGACY_SERVICE_UUID128[16] = {
+    0xe4, 0xcc, 0xdb, 0xe2, 0x2a, 0x2a, 0xb4, 0x81,
+    0xe9, 0x11, 0xa2, 0xea, 0x10, 0x00, 0x00, 0x00,
+};
+static const uint8_t LEGACY_NOTIFY_CHR_UUID128[16] = {
+    0xe4, 0xcc, 0xdb, 0xe2, 0x2a, 0x2a, 0xb4, 0x81,
+    0xe9, 0x11, 0xa2, 0xea, 0x11, 0x00, 0x00, 0x00,
+};
+static const uint8_t LEGACY_WRITE_CHR_UUID128[16] = {
+    0xe4, 0xcc, 0xdb, 0xe2, 0x2a, 0x2a, 0xb4, 0x81,
+    0xe9, 0x11, 0xa2, 0xea, 0x12, 0x00, 0x00, 0x00,
+};
+static constexpr uint16_t LEGACY_ID_ENERGY_DELIVERED = 0x009c;
+// The bike only runs this protocol on connections where IT is the peripheral
+// (like with the Flow app or nRF Connect), never on the LDI accessory link
+// where the bike is the central. So the bridge connects to the bike itself,
+// phone-style (bridge = central), reads the value and disconnects again.
+// NimBLE (and the BLE spec) allow only one connection to the same device, and
+// the bike uses the same address for both, so the LDI link is paused for the
+// read: drop it, read, then advertise again so the bike reconnects (~10-15 s).
+// The pause is hidden from Home Assistant (connected state and last values
+// stay as they are).
+// Send the handshake after the bike's control frames, or after this delay.
+static constexpr uint32_t LEGACY_HANDSHAKE_FALLBACK_MS = 2000;
+// First read this long after the bike connected to the bridge (LDI setup and
+// the one-time GATT scan are done by then). Until a read has succeeded on
+// this connection, failed reads are retried every ENERGY_RETRY_MS (at most
+// ENERGY_FAST_RETRIES times); after that every ENERGY_READ_INTERVAL_MS.
+static constexpr uint32_t ENERGY_FIRST_DELAY_MS = 12000;
+static constexpr uint32_t ENERGY_RETRY_MS = 10000;
+static constexpr uint8_t ENERGY_FAST_RETRIES = 5;
+static constexpr uint32_t ENERGY_READ_INTERVAL_MS = 60 * 1000;
+static constexpr int32_t ENERGY_CONNECT_TIMEOUT_MS = 8000;
+// Hard limit for one connect/read/disconnect session.
+static constexpr uint32_t ENERGY_SESSION_TIMEOUT_MS = 20000;
+// Wait this long for the LDI link to go down before giving up the read.
+static constexpr uint32_t ENERGY_PAUSE_TIMEOUT_MS = 5000;
+// If the bike has not reconnected via LDI this long after a read, report it
+// as disconnected after all.
+static constexpr uint32_t ENERGY_RESUME_TIMEOUT_MS = 60000;
+
 // AD type for 128-bit Service Solicitation list (BT Core Suppl. Part A §1.10).
 static constexpr uint8_t AD_TYPE_SOL_UUIDS128 = 0x15;
 
@@ -71,6 +115,26 @@ static int on_diag_svc(uint16_t conn_handle, const struct ble_gatt_error *error,
 static int on_diag_chr(uint16_t conn_handle, const struct ble_gatt_error *error,
                        const struct ble_gatt_chr *chr, void *arg);
 static bool g_diag_scan_done = false;
+// Lifetime-energy path on the proprietary 0x0010 service, over the bridge's
+// own phone-style connection to the bike (see LEGACY_ID_ENERGY_DELIVERED).
+static int energy_gap_event(struct ble_gap_event *event, void *arg);
+static int on_energy_mtu(uint16_t conn_handle, const struct ble_gatt_error *error,
+                         uint16_t mtu, void *arg);
+static void start_legacy_discovery(uint16_t conn_handle);
+// Last outcome of the lifetime-energy path, kept across sessions and shown in
+// dump_config(), so it is visible whenever a log viewer attaches.
+static const char *g_energy_status = "waiting for bike connection";
+static uint32_t g_energy_rx_notifies = 0;
+static int on_legacy_svc(uint16_t conn_handle, const struct ble_gatt_error *error,
+                         const struct ble_gatt_svc *svc, void *arg);
+static int on_legacy_chr(uint16_t conn_handle, const struct ble_gatt_error *error,
+                         const struct ble_gatt_chr *chr, void *arg);
+static int on_legacy_dsc(uint16_t conn_handle, const struct ble_gatt_error *error,
+                         uint16_t chr_val_handle,
+                         const struct ble_gatt_dsc *dsc, void *arg);
+static int on_legacy_cccd_write(uint16_t conn_handle, const struct ble_gatt_error *error,
+                                struct ble_gatt_attr *attr, void *arg);
+static void on_legacy_notify(const uint8_t *buf, size_t len);
 
 // ---- Per-connection discovery state -----------------------------------------
 struct ConnectionContext {
@@ -82,6 +146,44 @@ struct ConnectionContext {
   bool encrypted{false};
 };
 static ConnectionContext g_conn;
+
+// State of the phone-style energy connection (bridge = central). Written from
+// the NimBLE task; loop() starts sessions, sends requests and ends them.
+struct EnergyContext {
+  uint16_t conn_handle{BLE_HS_CONN_HANDLE_NONE};
+  bool connecting{false};
+  uint32_t started_ms{0};
+  uint16_t svc_start_handle{0};
+  uint16_t svc_end_handle{0};
+  uint16_t notify_handle{0};
+  uint16_t write_handle{0};
+  uint16_t cccd_handle{0};
+  bool ready{false};          // notifications enabled
+  bool ctrl_seen{false};      // bike sent control frames
+  uint32_t ready_ms{0};
+  bool handshake_sent{false};
+  bool done{false};           // value received, session can end
+  uint8_t txn{0};
+  size_t rx_len{0};           // bytes reassembled in g_legacy_rx
+};
+static EnergyContext g_energy;
+// Reassembly buffer for 0x0010 messages.
+static uint8_t g_legacy_rx[512];
+// The bike's identity address, learned from the LDI connection. The bike
+// uses the same public address when advertising to phones.
+static ble_addr_t g_bike_addr;
+static bool g_bike_addr_valid = false;
+// Read cycle, driven from loop(): pause LDI -> energy session -> resume LDI.
+enum class EnergyPhase { IDLE, PAUSING_LDI, SESSION, RESUMING };
+static EnergyPhase g_energy_phase = EnergyPhase::IDLE;
+static uint32_t g_energy_phase_ms = 0;
+// True while the LDI link is down on purpose: its disconnect then neither
+// restarts advertising nor reports "disconnected" to Home Assistant.
+static bool g_ldi_paused_for_energy = false;
+// When the next read may start (millis()), and progress on this connection.
+static uint32_t g_energy_next_ms = 0;
+static uint8_t g_energy_failed_reads = 0;
+static bool g_energy_read_ok_since_connect = false;
 
 // ---- Helpers ----------------------------------------------------------------
 static void log_hex(const char *prefix, const uint8_t *buf, size_t len) {
@@ -312,6 +414,19 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
       ESP_LOGI(TAG, "GAP CONNECT status=%d conn_handle=%u",
                event->connect.status, event->connect.conn_handle);
       if (event->connect.status == 0) {
+        // Remember the bike's address: the phone-style energy connection
+        // connects to it directly.
+        struct ble_gap_conn_desc desc;
+        if (ble_gap_conn_find(event->connect.conn_handle, &desc) == 0) {
+          const uint8_t *id = desc.peer_id_addr.val;
+          const uint8_t *ota = desc.peer_ota_addr.val;
+          ESP_LOGI(TAG, "Bike address: identity %02x:%02x:%02x:%02x:%02x:%02x (type %u), "
+                        "over-the-air %02x:%02x:%02x:%02x:%02x:%02x (type %u)",
+                   id[5], id[4], id[3], id[2], id[1], id[0], desc.peer_id_addr.type,
+                   ota[5], ota[4], ota[3], ota[2], ota[1], ota[0], desc.peer_ota_addr.type);
+          g_bike_addr = desc.peer_id_addr;
+          g_bike_addr_valid = true;
+        }
         g_conn.conn_handle = event->connect.conn_handle;
         g_conn.encrypted = false;
         // A bike connected -> pairing succeeded; close the discoverable window
@@ -331,6 +446,11 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
       ESP_LOGW(TAG, "GAP DISCONNECT reason=0x%02x",
                event->disconnect.reason);
       g_conn = ConnectionContext{};
+      if (g_ldi_paused_for_energy) {
+        // Dropped on purpose for an energy read; loop() resumes it afterwards.
+        ESP_LOGI(TAG, "LDI link paused for the energy read");
+        return 0;
+      }
       if (g_instance) g_instance->on_connect_state_change(false);
       start_advertising();
       return 0;
@@ -609,6 +729,374 @@ static int on_diag_chr(uint16_t conn_handle, const struct ble_gatt_error *error,
   return 0;
 }
 
+// ---- Lifetime energy (proprietary 0x0010 service) ---------------------------
+// Discovery: service 0x0010 -> chars 0x0011 (notify) / 0x0012 (write) -> CCCD
+// of 0x0011. The handshake and data requests are sent from loop(), see
+// BoschEbikeLdi::loop(). Protocol details: esphome/INSTRUCTIONS.md.
+static bool uuid128_eq(const ble_uuid_any_t &uuid, const uint8_t *value) {
+  return uuid.u.type == BLE_UUID_TYPE_128 && memcmp(uuid.u128.value, value, 16) == 0;
+}
+
+static void start_legacy_discovery(uint16_t conn_handle) {
+  g_energy_status = "discovering service 0x0010";
+  ble_uuid128_t svc_uuid;
+  svc_uuid.u.type = BLE_UUID_TYPE_128;
+  memcpy(svc_uuid.value, LEGACY_SERVICE_UUID128, 16);
+  int rc = ble_gattc_disc_svc_by_uuid(conn_handle, &svc_uuid.u, on_legacy_svc, nullptr);
+  if (rc != 0) ESP_LOGW(TAG, "Energy: disc_svc_by_uuid(0x0010) failed: %d", rc);
+}
+
+static int on_legacy_svc(uint16_t conn_handle, const struct ble_gatt_error *error,
+                         const struct ble_gatt_svc *svc, void *arg) {
+  if (error == nullptr) return 0;
+  if (error->status == BLE_HS_EDONE) {
+    if (g_energy.svc_start_handle == 0) {
+      g_energy_status = "service 0x0010 not found";
+      ESP_LOGW(TAG, "Energy: service 0x0010 not found on the bike");
+      return 0;
+    }
+    int rc = ble_gattc_disc_all_chrs(conn_handle, g_energy.svc_start_handle,
+                                     g_energy.svc_end_handle, on_legacy_chr, nullptr);
+    if (rc != 0) ESP_LOGW(TAG, "Energy: disc_all_chrs failed: %d", rc);
+    return 0;
+  }
+  if (error->status != 0) {
+    g_energy_status = "service discovery failed";
+    ESP_LOGW(TAG, "Energy: disc_svc error 0x%x", error->status);
+    return 0;
+  }
+  if (svc != nullptr) {
+    g_energy.svc_start_handle = svc->start_handle;
+    g_energy.svc_end_handle = svc->end_handle;
+    ESP_LOGI(TAG, "Energy: service 0x0010 found, handles 0x%04x-0x%04x",
+             svc->start_handle, svc->end_handle);
+  }
+  return 0;
+}
+
+static int on_legacy_chr(uint16_t conn_handle, const struct ble_gatt_error *error,
+                         const struct ble_gatt_chr *chr, void *arg) {
+  if (error == nullptr) return 0;
+  if (error->status == BLE_HS_EDONE) {
+    if (g_energy.notify_handle == 0 || g_energy.write_handle == 0) {
+      g_energy_status = "characteristics 0x0011/0x0012 not found";
+      ESP_LOGW(TAG, "Energy: characteristics 0x0011/0x0012 not found (notify=0x%04x write=0x%04x)",
+               g_energy.notify_handle, g_energy.write_handle);
+      return 0;
+    }
+    int rc = ble_gattc_disc_all_dscs(conn_handle, g_energy.notify_handle,
+                                     g_energy.svc_end_handle, on_legacy_dsc, nullptr);
+    if (rc != 0) ESP_LOGW(TAG, "Energy: disc_all_dscs failed: %d", rc);
+    return 0;
+  }
+  if (error->status != 0) {
+    ESP_LOGW(TAG, "Energy: disc_chr error 0x%x", error->status);
+    return 0;
+  }
+  if (chr == nullptr) return 0;
+  if (uuid128_eq(chr->uuid, LEGACY_NOTIFY_CHR_UUID128)) {
+    g_energy.notify_handle = chr->val_handle;
+    ESP_LOGI(TAG, "Energy: notify char 0x0011 val_handle=0x%04x props=0x%02x",
+             chr->val_handle, chr->properties);
+  } else if (uuid128_eq(chr->uuid, LEGACY_WRITE_CHR_UUID128)) {
+    g_energy.write_handle = chr->val_handle;
+    ESP_LOGI(TAG, "Energy: write char 0x0012 val_handle=0x%04x props=0x%02x",
+             chr->val_handle, chr->properties);
+  }
+  return 0;
+}
+
+static int on_legacy_dsc(uint16_t conn_handle, const struct ble_gatt_error *error,
+                         uint16_t chr_val_handle,
+                         const struct ble_gatt_dsc *dsc, void *arg) {
+  if (error == nullptr || error->status == BLE_HS_EDONE) return 0;
+  if (error->status != 0) {
+    ESP_LOGW(TAG, "Energy: disc_dsc error 0x%x", error->status);
+    return 0;
+  }
+  // The first CCCD after the 0x0011 value handle belongs to 0x0011. Like the
+  // Flow app, write 0x0000 first and then 0x0001: in the capture the bike
+  // sent its control frames right after that off->on transition.
+  if (dsc != nullptr && g_energy.cccd_handle == 0 &&
+      dsc->uuid.u.type == BLE_UUID_TYPE_16 && dsc->uuid.u16.value == 0x2902) {
+    g_energy.cccd_handle = dsc->handle;
+    uint8_t value[2] = {0x00, 0x00};
+    int rc = ble_gattc_write_flat(conn_handle, dsc->handle, value, sizeof(value),
+                                  on_legacy_cccd_write, nullptr);
+    if (rc != 0) ESP_LOGW(TAG, "Energy: CCCD write start failed: %d", rc);
+  }
+  return 0;
+}
+
+static int on_legacy_cccd_write(uint16_t conn_handle, const struct ble_gatt_error *error,
+                                struct ble_gatt_attr *attr, void *arg) {
+  if (error != nullptr && error->status != 0) {
+    g_energy_status = "enabling notifications on 0x0011 failed";
+    ESP_LOGW(TAG, "Energy: CCCD write failed status=0x%x (bonding/encryption required?)",
+             error->status);
+    return 0;
+  }
+  if (arg == nullptr) {
+    // First step done (notifications off); now switch them on.
+    uint8_t value[2] = {0x01, 0x00};
+    int rc = ble_gattc_write_flat(conn_handle, g_energy.cccd_handle, value, sizeof(value),
+                                  on_legacy_cccd_write, (void *) 1);
+    if (rc != 0) ESP_LOGW(TAG, "Energy: CCCD enable write start failed: %d", rc);
+    return 0;
+  }
+  ESP_LOGI(TAG, "Energy: notifications enabled on 0x0011");
+  g_energy_status = "notifications enabled, waiting for control frames";
+  g_energy.ready_ms = millis();
+  g_energy.ready = true;
+  return 0;
+}
+
+// Protobuf payload of 0x009c: field 1 (tag 0x08), unsigned varint, Wh.
+static bool decode_field1_varint(const uint8_t *p, size_t len, uint32_t &out) {
+  if (len < 2 || p[0] != 0x08) return false;
+  uint32_t v = 0;
+  for (size_t i = 1, shift = 0; i < len && shift < 35; i++, shift += 7) {
+    v |= uint32_t(p[i] & 0x7f) << shift;
+    if (!(p[i] & 0x80)) {
+      out = v;
+      return true;
+    }
+  }
+  return false;
+}
+
+// One reassembled message from the bike. Push: [0x80|id_hi][id_lo][pb...].
+// Response: [id_hi][id_lo][3-byte header][pb...].
+static void process_legacy_message(const uint8_t *d, size_t len) {
+  if (len < 2) return;
+  uint16_t id;
+  const uint8_t *payload;
+  size_t payload_len;
+  if (d[0] & 0x80) {
+    id = ((d[0] & 0x7f) << 8) | d[1];
+    payload = d + 2;
+    payload_len = len - 2;
+  } else {
+    if (len < 5) return;
+    id = (d[0] << 8) | d[1];
+    payload = d + 5;
+    payload_len = len - 5;
+  }
+  if (id != LEGACY_ID_ENERGY_DELIVERED) {
+    ESP_LOGV(TAG, "Energy: ignoring data ID 0x%04x", id);
+    return;
+  }
+  uint32_t wh;
+  if (!decode_field1_varint(payload, payload_len, wh)) {
+    ESP_LOGD(TAG, "Energy: 0x009c message without value (len=%u, likely an ack)",
+             (unsigned) payload_len);
+    return;
+  }
+  ESP_LOGI(TAG, "Energy: lifetime energy delivered = %u Wh", (unsigned) wh);
+  g_energy_status = "last read succeeded";
+  g_energy.done = true;
+  if (g_instance) g_instance->on_energy_delivered_wh(wh);
+}
+
+// An ATT value holds [type][len][data] frames: 0x10 control, 0x20 fragment
+// (more follows), 0x30 data / last fragment.
+static void on_legacy_notify(const uint8_t *buf, size_t len) {
+  g_energy_rx_notifies++;
+  size_t i = 0;
+  while (i + 2 <= len) {
+    uint8_t type = buf[i];
+    uint8_t flen = buf[i + 1];
+    const uint8_t *d = &buf[i + 2];
+    if (i + 2 + flen > len) {
+      ESP_LOGW(TAG, "Energy: truncated frame, dropping");
+      g_energy.rx_len = 0;
+      return;
+    }
+    if (type == 0x10) {
+      g_energy.ctrl_seen = true;
+    } else if (type == 0x20 || type == 0x30) {
+      if (g_energy.rx_len + flen > sizeof(g_legacy_rx)) {
+        ESP_LOGW(TAG, "Energy: message too long, dropping");
+        g_energy.rx_len = 0;
+      } else {
+        memcpy(&g_legacy_rx[g_energy.rx_len], d, flen);
+        g_energy.rx_len += flen;
+        if (type == 0x30) {
+          process_legacy_message(g_legacy_rx, g_energy.rx_len);
+          g_energy.rx_len = 0;
+        }
+      }
+    } else {
+      ESP_LOGV(TAG, "Energy: unknown frame type 0x%02x", type);
+    }
+    i += 2 + flen;
+  }
+}
+
+// 0x0012 only supports write-without-response (properties 0x04 in the
+// capture), so the bike gives no feedback on these writes.
+static void legacy_write(const uint8_t *data, size_t len, const char *what) {
+  log_hex(what, data, len);
+  int rc = ble_gattc_write_no_rsp_flat(g_energy.conn_handle, g_energy.write_handle, data, len);
+  if (rc != 0) ESP_LOGW(TAG, "Energy: %s write failed: %d", what, rc);
+}
+
+static void legacy_send_read() {
+  const uint8_t req[] = {0x30, 0x05, 0x40, 0x80, 0x80, 0x9c, g_energy.txn++};
+  legacy_write(req, sizeof(req), "Energy TX read");
+}
+
+// Replays what the Flow app sent: the bike's protocol/MTU control frames
+// echoed back and channels 1-7 opened, then a read of 0x009c. After the
+// handshake the bike also sends requests of its own (IDs 0x2002, 0x2010,
+// 0x2030, 0x2100); nRF Connect ignored them and the read was still answered,
+// so the bridge ignores them too.
+static void legacy_send_handshake() {
+  const uint8_t handshake[] = {
+      0x10, 0x02, 0x01, 0x03,
+      0x10, 0x03, 0x04, 0x00, 0xf4,
+      0x10, 0x02, 0x03, 0x01, 0x10, 0x02, 0x03, 0x02, 0x10, 0x02, 0x03, 0x03,
+      0x10, 0x02, 0x03, 0x04, 0x10, 0x02, 0x03, 0x05, 0x10, 0x02, 0x03, 0x06,
+      0x10, 0x02, 0x03, 0x07,
+  };
+  ESP_LOGI(TAG, "Energy: sending handshake (%s)",
+           g_energy.ctrl_seen ? "after control frames" : "no control frames, fallback");
+  legacy_write(handshake, sizeof(handshake), "Energy TX handshake");
+  legacy_send_read();
+  g_energy_status = "handshake and read sent, no value received yet";
+}
+
+// ---- Phone-style energy connection (bridge = central) ----------------------
+// Uses only the existing bond from the LDI pairing: with LE Secure Connections
+// the same key is valid in both connection directions. The bridge never pairs
+// anew on this connection, so the bike's bond for the LDI link cannot be
+// replaced by accident.
+static bool bike_bond_present() {
+  struct ble_store_key_sec key = {};
+  key.peer_addr = g_bike_addr;
+  struct ble_store_value_sec value;
+  return ble_store_read_peer_sec(&key, &value) == 0 && value.ltk_present;
+}
+
+static void energy_terminate(const char *why) {
+  ESP_LOGI(TAG, "Energy: closing connection to bike (%s)", why);
+  int rc = ble_gap_terminate(g_energy.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+  if (rc != 0) ESP_LOGW(TAG, "Energy: terminate failed: %d", rc);
+}
+
+static bool energy_start_session() {
+  g_energy = EnergyContext{};
+  g_energy.started_ms = millis();
+  // Set before connecting: the CONNECT event (NimBLE task) may clear it at once.
+  g_energy.connecting = true;
+  const uint8_t *a = g_bike_addr.val;
+  ESP_LOGI(TAG, "Energy: connecting to bike %02x:%02x:%02x:%02x:%02x:%02x (phone-style connection)",
+           a[5], a[4], a[3], a[2], a[1], a[0]);
+  g_energy_status = "connecting to bike";
+  int rc = ble_gap_connect(BLE_OWN_ADDR_PUBLIC, &g_bike_addr, ENERGY_CONNECT_TIMEOUT_MS,
+                           nullptr, energy_gap_event, nullptr);
+  if (rc != 0) {
+    g_energy.connecting = false;
+    g_energy_status = "could not start connection to bike";
+    ESP_LOGW(TAG, "Energy: ble_gap_connect failed: %d", rc);
+    return false;
+  }
+  return true;
+}
+
+// Ends a read cycle: let the bike reconnect via LDI and plan the next read.
+static void energy_finish_cycle(bool ok) {
+  uint32_t now = millis();
+  if (ok) {
+    g_energy_read_ok_since_connect = true;
+    g_energy_failed_reads = 0;
+  } else if (g_energy_failed_reads < 255) {
+    g_energy_failed_reads++;
+  }
+  bool fast_retry = !ok && !g_energy_read_ok_since_connect &&
+                    g_energy_failed_reads <= ENERGY_FAST_RETRIES;
+  g_energy_next_ms = now + (fast_retry ? ENERGY_RETRY_MS : ENERGY_READ_INTERVAL_MS);
+  ESP_LOGI(TAG, "Energy: read %s, next attempt in %u s - resuming LDI advertising",
+           ok ? "succeeded" : "failed", (unsigned) ((g_energy_next_ms - now) / 1000));
+  g_ldi_paused_for_energy = false;
+  g_energy_phase = EnergyPhase::RESUMING;
+  g_energy_phase_ms = now;
+  if (g_conn.conn_handle == BLE_HS_CONN_HANDLE_NONE) start_advertising();
+}
+
+static int on_energy_mtu(uint16_t conn_handle, const struct ble_gatt_error *error,
+                         uint16_t mtu, void *arg) {
+  if (error != nullptr && error->status != 0)
+    ESP_LOGW(TAG, "Energy: MTU exchange failed status=0x%x, continuing", error->status);
+  else
+    ESP_LOGI(TAG, "Energy: MTU %u", mtu);
+  start_legacy_discovery(conn_handle);
+  return 0;
+}
+
+static int energy_gap_event(struct ble_gap_event *event, void *arg) {
+  switch (event->type) {
+    case BLE_GAP_EVENT_CONNECT: {
+      g_energy.connecting = false;
+      if (event->connect.status != 0) {
+        g_energy_status = "bike did not accept the connection";
+        ESP_LOGW(TAG, "Energy: connection to bike failed, status=%d", event->connect.status);
+        return 0;
+      }
+      g_energy.conn_handle = event->connect.conn_handle;
+      ESP_LOGI(TAG, "Energy: connected to bike (conn_handle=%u), encrypting with existing bond",
+               event->connect.conn_handle);
+      g_energy_status = "connected, encrypting";
+      int rc = ble_gap_security_initiate(event->connect.conn_handle);
+      if (rc != 0) {
+        ESP_LOGW(TAG, "Energy: security_initiate failed: %d", rc);
+        g_energy_status = "could not start encryption";
+        energy_terminate("encryption not started");
+      }
+      return 0;
+    }
+    case BLE_GAP_EVENT_ENC_CHANGE: {
+      if (event->enc_change.status != 0) {
+        // 0x206 = bike has no key for us in this direction ("PIN or key missing").
+        ESP_LOGW(TAG, "Energy: encryption failed, status=0x%x", event->enc_change.status);
+        g_energy_status = "bike rejected encryption with the existing bond";
+        energy_terminate("encryption failed");
+        return 0;
+      }
+      ESP_LOGI(TAG, "Energy: link encrypted");
+      g_energy_status = "encrypted, discovering";
+      int rc = ble_gattc_exchange_mtu(event->enc_change.conn_handle, on_energy_mtu, nullptr);
+      if (rc != 0) start_legacy_discovery(event->enc_change.conn_handle);
+      return 0;
+    }
+    case BLE_GAP_EVENT_NOTIFY_RX: {
+      uint16_t len = OS_MBUF_PKTLEN(event->notify_rx.om);
+      uint8_t buf[256];
+      uint16_t copy_len = len < sizeof(buf) ? len : sizeof(buf);
+      os_mbuf_copydata(event->notify_rx.om, 0, copy_len, buf);
+      if (event->notify_rx.attr_handle == g_energy.notify_handle) {
+        log_hex("Energy RX", buf, copy_len);
+        on_legacy_notify(buf, copy_len);
+      }
+      return 0;
+    }
+    case BLE_GAP_EVENT_DISCONNECT: {
+      ESP_LOGI(TAG, "Energy: connection to bike closed, reason=0x%x", event->disconnect.reason);
+      g_energy = EnergyContext{};
+      return 0;
+    }
+    case BLE_GAP_EVENT_REPEAT_PAIRING: {
+      // Never re-pair here: that would replace the bond the LDI link uses.
+      ESP_LOGW(TAG, "Energy: bike asked to pair again - refusing to keep the LDI bond intact");
+      g_energy_status = "bike wanted a new pairing (refused)";
+      return BLE_GAP_REPEAT_PAIRING_IGNORE;
+    }
+    default:
+      ESP_LOGV(TAG, "Energy: GAP event type=%d", event->type);
+      return 0;
+  }
+}
+
 // ---- ESPHome Component lifecycle -------------------------------------------
 void BoschEbikeLdi::setup() {
   g_instance = this;
@@ -651,11 +1139,28 @@ void BoschEbikeLdi::loop() {
         this->connected_sensor_->publish_state(s);
       }
       ESP_LOGI(TAG, "Connection state -> %s", s ? "connected" : "disconnected");
+      // Bike just switched on: read the lifetime energy shortly after.
+      if (s) {
+        g_energy_next_ms = millis() + ENERGY_FIRST_DELAY_MS;
+        g_energy_failed_reads = 0;
+        g_energy_read_ok_since_connect = false;
+      }
     }
   }
   if (this->data_dirty_) {
     this->data_dirty_ = false;
     this->publish_decoded_();
+  }
+  if (this->energy_dirty_) {
+    this->energy_dirty_ = false;
+    if (this->energy_delivered_sensor_ != nullptr)
+      this->energy_delivered_sensor_->publish_state(this->energy_delivered_wh_ / 1000.0f);
+  }
+
+  // Lifetime energy: pause LDI -> phone-style read -> resume LDI. See
+  // LEGACY_ID_ENERGY_DELIVERED for why the LDI link has to pause.
+  if (this->energy_delivered_sensor_ != nullptr && g_ble_synced) {
+    this->energy_loop_();
   }
 
   // Pairing window auto-expiry: once it lapses and we are not connected, drop
@@ -691,6 +1196,90 @@ void BoschEbikeLdi::loop() {
         ble_gap_adv_stop();
         start_advertising();
       }
+    }
+  }
+}
+
+void BoschEbikeLdi::energy_loop_() {
+  uint32_t now = millis();
+  switch (g_energy_phase) {
+    case EnergyPhase::IDLE: {
+      // Only while the bike is on, i.e. connected to the bridge via LDI.
+      if (!this->last_published_connected_ || g_conn.conn_handle == BLE_HS_CONN_HANDLE_NONE ||
+          !g_bike_addr_valid || (int32_t) (now - g_energy_next_ms) < 0)
+        return;
+      if (!bike_bond_present()) {
+        g_energy_status = "no bond with the bike found";
+        ESP_LOGW(TAG, "Energy: no bond with the bike in the store - not reading");
+        g_energy_next_ms = now + ENERGY_READ_INTERVAL_MS;
+        return;
+      }
+      ESP_LOGI(TAG, "Energy: pausing the LDI link for a read");
+      g_ldi_paused_for_energy = true;
+      g_energy_phase = EnergyPhase::PAUSING_LDI;
+      g_energy_phase_ms = now;
+      int rc = ble_gap_terminate(g_conn.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+      if (rc != 0) {
+        ESP_LOGW(TAG, "Energy: could not pause the LDI link: %d", rc);
+        energy_finish_cycle(false);
+      }
+      return;
+    }
+    case EnergyPhase::PAUSING_LDI: {
+      if (g_conn.conn_handle == BLE_HS_CONN_HANDLE_NONE) {
+        if (energy_start_session()) {
+          g_energy_phase = EnergyPhase::SESSION;
+        } else {
+          energy_finish_cycle(false);
+        }
+      } else if (now - g_energy_phase_ms >= ENERGY_PAUSE_TIMEOUT_MS) {
+        ESP_LOGW(TAG, "Energy: LDI link did not go down - skipping this read");
+        energy_finish_cycle(false);
+      }
+      return;
+    }
+    case EnergyPhase::SESSION: {
+      const bool active = g_energy.connecting || g_energy.conn_handle != BLE_HS_CONN_HANDLE_NONE;
+      if (!active) {
+        // Session over (value read and disconnected, or failed).
+        energy_finish_cycle(strcmp(g_energy_status, "last read succeeded") == 0);
+      } else if (now - g_energy.started_ms >= 2 * ENERGY_SESSION_TIMEOUT_MS) {
+        // Terminate/cancel did not produce a disconnect event; give up on it.
+        ESP_LOGW(TAG, "Energy: session stuck - abandoning it");
+        g_energy = EnergyContext{};
+        energy_finish_cycle(false);
+      } else if (g_energy.done) {
+        g_energy.done = false;
+        energy_terminate("value received");
+      } else if (now - g_energy.started_ms >= ENERGY_SESSION_TIMEOUT_MS) {
+        if (strcmp(g_energy_status, "timed out without a value") != 0) {
+          ESP_LOGW(TAG, "Energy: session timed out");
+          g_energy_status = "timed out without a value";
+          if (g_energy.connecting) {
+            ble_gap_conn_cancel();
+          } else {
+            energy_terminate("timeout");
+          }
+        }
+      } else if (g_energy.ready && !g_energy.handshake_sent &&
+                 (g_energy.ctrl_seen || now - g_energy.ready_ms >= LEGACY_HANDSHAKE_FALLBACK_MS)) {
+        g_energy.handshake_sent = true;
+        legacy_send_handshake();
+      }
+      return;
+    }
+    case EnergyPhase::RESUMING: {
+      if (g_conn.conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+        ESP_LOGI(TAG, "Energy: bike reconnected via LDI after %u ms",
+                 (unsigned) (now - g_energy_phase_ms));
+        g_energy_phase = EnergyPhase::IDLE;
+      } else if (now - g_energy_phase_ms >= ENERGY_RESUME_TIMEOUT_MS) {
+        // Bike did not come back (probably switched off): report it honestly.
+        ESP_LOGW(TAG, "Energy: bike did not reconnect via LDI - reporting disconnected");
+        g_energy_phase = EnergyPhase::IDLE;
+        this->on_connect_state_change(false);
+      }
+      return;
     }
   }
 }
@@ -749,6 +1338,13 @@ void BoschEbikeLdi::dump_config() {
   ESP_LOGCONFIG(TAG, "  Live Data Char: 0000eb21-eaa2-11e9-81b4-2a2ae2dbcce4");
   ESP_LOGCONFIG(TAG, "  Appearance: 0x0480 (Cycling)");
   ESP_LOGCONFIG(TAG, "  Status: v0.6 – advertising watchdog (issue #59)");
+  if (this->energy_delivered_sensor_ != nullptr) {
+    ESP_LOGCONFIG(TAG, "  Energy delivered (phone-style connection): %s", g_energy_status);
+    ESP_LOGCONFIG(TAG, "    Notifications received: %u, last value: %u Wh",
+                  (unsigned) g_energy_rx_notifies, (unsigned) this->energy_delivered_wh_);
+  } else {
+    ESP_LOGCONFIG(TAG, "  Energy delivered: sensor not configured");
+  }
 }
 
 float BoschEbikeLdi::get_setup_priority() const {
@@ -788,6 +1384,11 @@ void BoschEbikeLdi::on_live_data_notify(const uint8_t *data, size_t len) {
   if (snapshot.bike_not_driving_present)   { latest_.bike_not_driving_present = true;   latest_.bike_not_driving = snapshot.bike_not_driving; }
 
   this->data_dirty_ = true;
+}
+
+void BoschEbikeLdi::on_energy_delivered_wh(uint32_t wh) {
+  this->energy_delivered_wh_ = wh;
+  this->energy_dirty_ = true;
 }
 
 void BoschEbikeLdi::clear_bonding() {

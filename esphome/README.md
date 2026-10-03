@@ -39,6 +39,7 @@ The page is bilingual (DE/EN) and walks through the full flow including the Flow
 | `sensor.ebike_ambient_brightness` | numeric | lx |
 | `sensor.ebike_battery_soc_live` | numeric | % |
 | `sensor.ebike_odometer_live` | numeric | km |
+| `sensor.ebike_energy_delivered` ¹ | numeric | kWh |
 | `binary_sensor.ebike_connected` | bool | connectivity |
 | `binary_sensor.ebike_light` | bool | light |
 | `binary_sensor.ebike_system_locked` | bool | lock |
@@ -46,6 +47,8 @@ The page is bilingual (DE/EN) and walks through the full flow including the Flow
 | `binary_sensor.ebike_light_reserve` | bool | problem |
 | `binary_sensor.ebike_diagnosis_active` | bool | – |
 | `binary_sensor.ebike_in_motion` | bool | motion |
+
+¹ Optional (`energy_delivered:` in the YAML). Lifetime energy the battery has delivered, as the Flow app shows it. This value is not part of the LDI; it comes from Bosch's proprietary BLE service `0x0010` (see [INSTRUCTIONS.md](INSTRUCTIONS.md)), which the bike only serves to phone-style connections. The bike uses the same address for both kinds of connection and only one connection to it is possible at a time, so for each read the bridge briefly drops the LDI link, connects to the bike like a phone, reads the value and lets the bike reconnect. That pauses the live data for about 10–15 seconds; Home Assistant keeps showing the bike as connected with its last values. The first read happens about 12 s after the bike connects (retried every 10 s until it succeeds, up to 5 times), then once a minute. **Experimental**; the config dump in the log shows the last result (`Energy delivered (phone-style connection): …`).
 
 > **Note on `system_locked`:** This is the LDI's official `system_locked` flag (field 21 in the Bosch protobuf), **not** the consumer "eBike Lock" anti-theft feature. In practice it stays *unlocked* during normal operation and charging - the eBike Lock engages when the bike is switched off, which is exactly when the bridge has no BLE connection and cannot read it. So this sensor is not suitable for "is my bike locked?" and will normally show unlocked. (Because of the `lock` device class, ON = unlocked in Home Assistant.)
 
@@ -232,6 +235,7 @@ included).
 | `sensor.ebike_ambient_brightness` | Zahl | lx |
 | `sensor.ebike_battery_soc_live` | Zahl | % |
 | `sensor.ebike_odometer_live` | Zahl | km |
+| `sensor.ebike_energy_delivered` ¹ | Zahl | kWh |
 | `binary_sensor.ebike_connected` | bool | connectivity |
 | `binary_sensor.ebike_light` | bool | light |
 | `binary_sensor.ebike_system_locked` | bool | lock |
@@ -239,6 +243,8 @@ included).
 | `binary_sensor.ebike_light_reserve` | bool | problem |
 | `binary_sensor.ebike_diagnosis_active` | bool | – |
 | `binary_sensor.ebike_in_motion` | bool | motion |
+
+¹ Optional (`energy_delivered:` im YAML). Gesamte vom Akku abgegebene Energie, wie sie die Flow-App anzeigt. Der Wert gehört nicht zur LDI, sondern kommt aus Boschs proprietärem BLE-Service `0x0010` (siehe [INSTRUCTIONS.md](INSTRUCTIONS.md)), den das Rad nur Verbindungen im Stil eines Handys anbietet. Das Rad nutzt für beide Verbindungsarten dieselbe Adresse, und es ist immer nur eine Verbindung zu ihm möglich. Für jeden Lesevorgang trennt die Bridge deshalb kurz die LDI-Verbindung, verbindet sich wie ein Handy mit dem Rad, liest den Wert und lässt das Rad sich wieder verbinden. Die Live-Daten pausieren dabei etwa 10–15 Sekunden; Home Assistant zeigt das Rad weiter als verbunden mit den letzten Werten an. Der erste Lesevorgang erfolgt etwa 12 s nach dem Verbinden (bei Fehlschlag alle 10 s erneut, höchstens 5-mal), danach einmal pro Minute. **Experimentell**; der Config-Dump im Log zeigt das letzte Ergebnis (`Energy delivered (phone-style connection): …`).
 
 > **Hinweis zu `system_locked`:** Das ist der offizielle LDI-Flag `system_locked` (Feld 21 im Bosch-Protobuf), **nicht** die Verbraucher-Funktion „eBike Lock" (Diebstahlsperre). In der Praxis bleibt er im Normalbetrieb und beim Laden auf *aufgeschlossen* - die eBike-Lock-Sperre greift beim Ausschalten des Rades, also genau dann, wenn die Bridge keine BLE-Verbindung hat und nichts lesen kann. Dieser Sensor eignet sich daher **nicht** für „Ist mein Rad abgeschlossen?" und zeigt normalerweise „aufgeschlossen". (Wegen der `lock`-Geräteklasse bedeutet in Home Assistant AN = aufgeschlossen.)
 
