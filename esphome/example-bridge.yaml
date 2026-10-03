@@ -254,6 +254,20 @@ sensor:
     # for ~5 s (see ENERGY.md).
     energy_delivered:
       name: "eBike Energy Delivered"
+    # Experimental: distance ridden in each assist mode, read in the same
+    # cycle. `mode` is the name shown on the display (or the internal mode
+    # ID); the log lists all modes your bike reports. Adjust to your modes.
+    assist_mode_distances:
+      - mode: "OFF"
+        name: "eBike Distance OFF"
+      - mode: "ECO+"
+        name: "eBike Distance ECO+"
+      - mode: "ECO"
+        name: "eBike Distance ECO"
+      - mode: "TOUR+"
+        name: "eBike Distance TOUR+"
+      - mode: "AUTO"
+        name: "eBike Distance AUTO"
 
   # Estimated remaining charging time (minutes). NAN -> "unknown" until a
   # reliable rate has built up. Target 80 % stays in the linear CC region, so

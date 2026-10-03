@@ -7,6 +7,8 @@
 #include "esphome/components/sensor/sensor.h"
 #include "livedata_decoder.h"
 #include <string>
+#include <utility>
+#include <vector>
 #include <cstdint>
 
 namespace esphome {
@@ -33,6 +35,11 @@ class BoschEbikeLdi : public Component {
   void set_battery_soc_sensor(sensor::Sensor *s)        { battery_soc_sensor_ = s; }
   void set_odometer_sensor(sensor::Sensor *s)           { odometer_sensor_ = s; }
   void set_energy_delivered_sensor(sensor::Sensor *s)   { energy_delivered_sensor_ = s; }
+  // Distance ridden in one assist mode; `mode` is the display name (e.g.
+  // "ECO+", "OFF") or the internal mode ID (e.g. "A100ECOP37").
+  void add_assist_mode_distance_sensor(const std::string &mode, sensor::Sensor *s) {
+    mode_distance_sensors_.emplace_back(mode, s);
+  }
 
   void set_connected_sensor(binary_sensor::BinarySensor *s)         { connected_sensor_ = s; }
   void set_light_sensor(binary_sensor::BinarySensor *s)             { light_sensor_ = s; }
@@ -89,6 +96,7 @@ class BoschEbikeLdi : public Component {
   sensor::Sensor *battery_soc_sensor_{nullptr};
   sensor::Sensor *odometer_sensor_{nullptr};
   sensor::Sensor *energy_delivered_sensor_{nullptr};
+  std::vector<std::pair<std::string, sensor::Sensor *>> mode_distance_sensors_;
 
   binary_sensor::BinarySensor *connected_sensor_{nullptr};
   binary_sensor::BinarySensor *light_sensor_{nullptr};
@@ -101,6 +109,7 @@ class BoschEbikeLdi : public Component {
   void publish_decoded_();
   // Lifetime-energy read cycle (pause LDI -> read -> resume), from loop().
   void energy_loop_();
+  void publish_mode_distances_();
 };
 
 }  // namespace bosch_ebike_ldi

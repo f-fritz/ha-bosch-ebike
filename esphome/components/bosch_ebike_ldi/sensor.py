@@ -29,6 +29,8 @@ CONF_AMBIENT_BRIGHTNESS = "ambient_brightness"
 CONF_BATTERY_SOC = "battery_soc"
 CONF_ODOMETER = "odometer"
 CONF_ENERGY_DELIVERED = "energy_delivered"
+CONF_ASSIST_MODE_DISTANCES = "assist_mode_distances"
+CONF_MODE = "mode"
 
 UNIT_KMH = "km/h"
 UNIT_RPM = "rpm"
@@ -83,6 +85,19 @@ CONFIG_SCHEMA = cv.Schema(
             state_class=STATE_CLASS_TOTAL_INCREASING,
             icon="mdi:battery-arrow-down",
         ),
+        # Distance ridden in each assist mode (incl. OFF), read in the same
+        # phone-style read cycle as energy_delivered. `mode` is the name shown
+        # on the display (e.g. "ECO+") or the internal mode ID; the log lists
+        # all modes the bike reports.
+        cv.Optional(CONF_ASSIST_MODE_DISTANCES): cv.ensure_list(
+            sensor.sensor_schema(
+                unit_of_measurement=UNIT_KILOMETER,
+                accuracy_decimals=1,
+                device_class=DEVICE_CLASS_DISTANCE,
+                state_class=STATE_CLASS_TOTAL_INCREASING,
+                icon="mdi:map-marker-distance",
+            ).extend({cv.Required(CONF_MODE): cv.string_strict})
+        ),
     }
 )
 
@@ -103,3 +118,6 @@ async def to_code(config):
         if key in config:
             sens = await sensor.new_sensor(config[key])
             cg.add(getattr(parent, setter)(sens))
+    for conf in config.get(CONF_ASSIST_MODE_DISTANCES, []):
+        sens = await sensor.new_sensor(conf)
+        cg.add(parent.add_assist_mode_distance_sensor(conf[CONF_MODE], sens))

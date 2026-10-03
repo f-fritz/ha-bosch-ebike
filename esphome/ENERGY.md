@@ -1,15 +1,36 @@
-# Lifetime battery energy (`energy_delivered`)
+# Lifetime energy and distance per assist mode
 
 The Flow app shows how much energy the battery has delivered over its whole
-life (for example "20.0 kWh"). This value is not part of the official Live
-Data Interface (LDI). It comes from Bosch's older proprietary BLE protocol,
-which the bridge speaks just enough of to read this one value.
+life (for example "20.0 kWh") and how far the bike has been ridden in each
+assist mode, including OFF. Neither is part of the official Live Data
+Interface (LDI). Both come from Bosch's older proprietary BLE protocol, which
+the bridge speaks just enough of to read these values.
 
-Enable it with `energy_delivered:` under the `bosch_ebike_ldi` sensor
-platform (see [example-bridge.yaml](example-bridge.yaml)). It is
-**experimental** and so far tested on one bike (Smart System).
+Enable them under the `bosch_ebike_ldi` sensor platform (see
+[example-bridge.yaml](example-bridge.yaml)):
 
-## How the bridge reads it
+```yaml
+sensor:
+  - platform: bosch_ebike_ldi
+    energy_delivered:
+      name: "eBike Energy Delivered"
+    assist_mode_distances:
+      - mode: "OFF"
+        name: "eBike Distance OFF"
+      - mode: "ECO+"
+        name: "eBike Distance ECO+"
+```
+
+`mode` is the mode name as the bike reports it (as on the display, not case
+sensitive) or its internal mode ID. After the first read the log lists every
+active mode, for example
+`assist mode slot 1: name 'ECO+', mode ID 'A100ECOP37', distance 100.0 km`,
+so you can copy the names from there. Matching by name means reordering the
+modes in the Flow app does not mix up the statistics.
+
+Both are **experimental** and so far tested on one bike (Smart System).
+
+## How the bridge reads them
 
 The bike only answers this protocol on a connection where **the bike is the
 peripheral**, i.e. where something connects to the bike the way the Flow app
@@ -26,7 +47,7 @@ is a short cycle:
    key from the existing LDI pairing. With LE Secure Connections that key is
    valid in both directions, so no new pairing is needed. The bridge never
    pairs anew on this connection, so it cannot replace the LDI bond.
-3. It reads the value (see the protocol below) and disconnects.
+3. It reads the values (see the protocol below) and disconnects.
 4. It advertises again and the bike reconnects over LDI.
 
 The whole cycle takes about 5 seconds (measured: about 2.5 s for the read and
@@ -41,7 +62,7 @@ most 5 times); after that the value is read once a minute.
 
 The config dump in the log (printed whenever a log viewer attaches) shows the
 result of the last attempt, for example
-`Energy delivered (phone-style connection): last read succeeded`.
+`Phone-style reads (energy, assist modes): last read succeeded`.
 
 ## Protocol
 
@@ -105,12 +126,34 @@ Parse rule for bike → client messages: if bit 7 of the first byte is set,
 it is a push (`id = ((d[0] & 0x7f) << 8) | d[1]`, payload from byte 2);
 otherwise it is a response (`id = (d[0] << 8) | d[1]`, payload from byte 5).
 
+### Distance per assist mode
+
+1. Plain reads of `0x184e` (active mode IDs in slot order, repeated
+   `{1: {1: mode ID}}`) and `0x180c` (slot names, repeated string, slot 0 =
+   `OFF`). Slot 0 is always OFF, with the mode ID `"0"`.
+2. One parameterised read of `0x108c` per slot, with the mode ID as protobuf
+   field 1. The op byte `4N` carries the slot index N, and the response status
+   `5N` returns it:
+   ```
+   30 LL  40 80 90 8c 4N  0a SS <mode ID>      (LL = 7 + SS)
+   30 08  40 80 90 8c 40  0a 01 30             (OFF)
+   ```
+3. Response: `10 8c c0 80 5N {1: {1: distance_m, 2: unknown}}`.
+
+On the test bike the five distances (OFF, ECO+, ECO, TOUR+, AUTO) matched the
+Flow app and added up to the odometer. Field 2 is not
+identified yet and is not exposed.
+
 ### Confidence
 
 - Verified: the read works over the bridge with the existing LDI bond, and
   the raw value matches the Flow app (20000 → 20.0 kWh).
+- Verified: the assist mode distances match the Flow app and sum to the
+  odometer.
 - Not yet verified: the Wh scale beyond that single match. A second reading
   after a ride should go up by roughly the energy used.
+- Not yet verified: whether everything still matches after modes have been
+  changed in the Flow app.
 
 ## Other bikes
 
@@ -128,5 +171,5 @@ failed; please report it together with the log.
 ## Not supported yet
 
 - The dual-bike component (`bosch_ebike_ldi_dual`).
-- Other values from the same protocol, such as distance per assist mode
-  (`0x108c`), which would use the same read cycle.
+- Other values from the same protocol (battery health, motor hours, charge
+  cycles are candidates), which would use the same read cycle.
