@@ -75,7 +75,7 @@ CONFIG_SCHEMA = cv.Schema(
         ),
         # Lifetime energy the battery has delivered. Not part of the LDI spec;
         # read from Bosch's proprietary 0x0010 service over a short,
-        # phone-style connection to the bike (esphome/INSTRUCTIONS.md).
+        # phone-style connection to the bike (esphome/ENERGY.md).
         cv.Optional(CONF_ENERGY_DELIVERED): sensor.sensor_schema(
             unit_of_measurement=UNIT_KILOWATT_HOURS,
             accuracy_decimals=3,

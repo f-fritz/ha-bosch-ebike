@@ -251,7 +251,7 @@ sensor:
       name: "eBike Odometer (Live)"
     # Experimental: lifetime energy delivered by the battery. Read once a
     # minute while the bike is connected; each read pauses the live data
-    # for ~10-15 s (see README).
+    # for ~5 s (see ENERGY.md).
     energy_delivered:
       name: "eBike Energy Delivered"
 

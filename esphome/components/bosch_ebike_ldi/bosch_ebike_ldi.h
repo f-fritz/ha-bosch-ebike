@@ -46,7 +46,7 @@ class BoschEbikeLdi : public Component {
   void on_connect_state_change(bool connected);
   void on_live_data_notify(const uint8_t *data, size_t len);
   // Battery data ID 0x009c (lifetime energy delivered, Wh), read over a
-  // short phone-style connection to the bike, see esphome/INSTRUCTIONS.md.
+  // short phone-style connection to the bike, see esphome/ENERGY.md.
   void on_energy_delivered_wh(uint32_t wh);
 
   void clear_bonding();

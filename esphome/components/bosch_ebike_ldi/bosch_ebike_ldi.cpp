@@ -41,7 +41,7 @@ const uint8_t LDI_LIVE_DATA_CHR_UUID128[16] = {
 
 // Proprietary Bosch service carrying the battery's lifetime energy counter
 // (data ID 0x009c). Not part of the LDI spec; reverse-engineered from a Flow
-// app capture, see esphome/INSTRUCTIONS.md. 0000001x-eaa2-11e9-81b4-2a2ae2dbcce4.
+// app capture, see esphome/ENERGY.md. 0000001x-eaa2-11e9-81b4-2a2ae2dbcce4.
 static const uint8_t LEGACY_SERVICE_UUID128[16] = {
     0xe4, 0xcc, 0xdb, 0xe2, 0x2a, 0x2a, 0xb4, 0x81,
     0xe9, 0x11, 0xa2, 0xea, 0x10, 0x00, 0x00, 0x00,
@@ -61,7 +61,7 @@ static constexpr uint16_t LEGACY_ID_ENERGY_DELIVERED = 0x009c;
 // phone-style (bridge = central), reads the value and disconnects again.
 // NimBLE (and the BLE spec) allow only one connection to the same device, and
 // the bike uses the same address for both, so the LDI link is paused for the
-// read: drop it, read, then advertise again so the bike reconnects (~10-15 s).
+// read: drop it, read, then advertise again so the bike reconnects (~5 s).
 // The pause is hidden from Home Assistant (connected state and last values
 // stay as they are).
 // Send the handshake after the bike's control frames, or after this delay.
@@ -732,7 +732,7 @@ static int on_diag_chr(uint16_t conn_handle, const struct ble_gatt_error *error,
 // ---- Lifetime energy (proprietary 0x0010 service) ---------------------------
 // Discovery: service 0x0010 -> chars 0x0011 (notify) / 0x0012 (write) -> CCCD
 // of 0x0011. The handshake and data requests are sent from loop(), see
-// BoschEbikeLdi::loop(). Protocol details: esphome/INSTRUCTIONS.md.
+// BoschEbikeLdi::loop(). Protocol details: esphome/ENERGY.md.
 static bool uuid128_eq(const ble_uuid_any_t &uuid, const uint8_t *value) {
   return uuid.u.type == BLE_UUID_TYPE_128 && memcmp(uuid.u128.value, value, 16) == 0;
 }
