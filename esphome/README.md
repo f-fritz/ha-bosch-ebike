@@ -41,6 +41,10 @@ The page is bilingual (DE/EN) and walks through the full flow including the Flow
 | `sensor.ebike_odometer_live` | numeric | km |
 | `sensor.ebike_energy_delivered` ¹ | numeric | kWh |
 | `sensor.ebike_distance_<mode>` ¹ | numeric | km |
+| `sensor.ebike_drive_unit_operating_hours` ¹ | numeric | h |
+| `sensor.ebike_battery_capacity` ¹ | numeric | Wh |
+| `sensor.ebike_battery_health` ¹ | numeric | % |
+| `sensor.ebike_charge_cycles` ¹ | numeric | – |
 | `binary_sensor.ebike_connected` | bool | connectivity |
 | `binary_sensor.ebike_light` | bool | light |
 | `binary_sensor.ebike_system_locked` | bool | lock |
@@ -49,7 +53,7 @@ The page is bilingual (DE/EN) and walks through the full flow including the Flow
 | `binary_sensor.ebike_diagnosis_active` | bool | – |
 | `binary_sensor.ebike_in_motion` | bool | motion |
 
-¹ Optional (`energy_delivered:` / `assist_mode_distances:` in the YAML). Lifetime energy the battery has delivered and distance ridden per assist mode, as the Flow app shows them. These values are not part of the LDI; they come from Bosch's proprietary BLE service `0x0010` (see [ENERGY.md](ENERGY.md)), which the bike only serves to phone-style connections. The bike uses the same address for both kinds of connection and only one connection to it is possible at a time, so for each read the bridge briefly drops the LDI link, connects to the bike like a phone, reads the values and lets the bike reconnect. That pauses the live data for about 5 seconds; Home Assistant keeps showing the bike as connected with its last values. The first read happens about 12 s after the bike connects (retried every 10 s until it succeeds, up to 5 times), then once a minute. **Experimental**; the config dump in the log shows the last result (`Phone-style reads (energy, assist modes): …`); after the first read the log also lists the bike's assist mode names to use for `mode:`.
+¹ Optional (`energy_delivered:`, `assist_mode_distances:`, `drive_unit_operating_hours:`, `battery_capacity:`, `battery_health:`, `charge_cycles:` in the YAML). Lifetime energy the battery has delivered, distance ridden per assist mode, drive unit operating hours, current battery capacity, battery health and charge cycles. These values are not part of the LDI; they come from Bosch's proprietary BLE service `0x0010` (see [ENERGY.md](ENERGY.md)), which the bike only serves to phone-style connections. The bike uses the same address for both kinds of connection and only one connection to it is possible at a time, so for each read the bridge briefly drops the LDI link, connects to the bike like a phone, reads the values and lets the bike reconnect. That pauses the live data for about 5 seconds; Home Assistant keeps showing the bike as connected with its last values. The first read happens about 12 s after the bike connects (retried every 10 s until it succeeds, up to 5 times), then once a minute. **Experimental**; the config dump in the log shows the last result (`Phone-style reads (energy, assist modes): …`); after the first read the log also lists the bike's assist mode names to use for `mode:`.
 
 > **Note on `system_locked`:** This is the LDI's official `system_locked` flag (field 21 in the Bosch protobuf), **not** the consumer "eBike Lock" anti-theft feature. In practice it stays *unlocked* during normal operation and charging - the eBike Lock engages when the bike is switched off, which is exactly when the bridge has no BLE connection and cannot read it. So this sensor is not suitable for "is my bike locked?" and will normally show unlocked. (Because of the `lock` device class, ON = unlocked in Home Assistant.)
 
@@ -238,6 +242,10 @@ included).
 | `sensor.ebike_odometer_live` | Zahl | km |
 | `sensor.ebike_energy_delivered` ¹ | Zahl | kWh |
 | `sensor.ebike_distance_<mode>` ¹ | Zahl | km |
+| `sensor.ebike_drive_unit_operating_hours` ¹ | Zahl | h |
+| `sensor.ebike_battery_capacity` ¹ | Zahl | Wh |
+| `sensor.ebike_battery_health` ¹ | Zahl | % |
+| `sensor.ebike_charge_cycles` ¹ | Zahl | – |
 | `binary_sensor.ebike_connected` | bool | connectivity |
 | `binary_sensor.ebike_light` | bool | light |
 | `binary_sensor.ebike_system_locked` | bool | lock |
@@ -246,7 +254,7 @@ included).
 | `binary_sensor.ebike_diagnosis_active` | bool | – |
 | `binary_sensor.ebike_in_motion` | bool | motion |
 
-¹ Optional (`energy_delivered:` / `assist_mode_distances:` im YAML). Gesamte vom Akku abgegebene Energie und gefahrene Strecke je Unterstützungsstufe, wie sie die Flow-App anzeigt. Die Werte gehören nicht zur LDI, sondern kommen aus Boschs proprietärem BLE-Service `0x0010` (siehe [ENERGY.md](ENERGY.md)), den das Rad nur Verbindungen im Stil eines Handys anbietet. Das Rad nutzt für beide Verbindungsarten dieselbe Adresse, und es ist immer nur eine Verbindung zu ihm möglich. Für jeden Lesevorgang trennt die Bridge deshalb kurz die LDI-Verbindung, verbindet sich wie ein Handy mit dem Rad, liest die Werte und lässt das Rad sich wieder verbinden. Die Live-Daten pausieren dabei etwa 5 Sekunden; Home Assistant zeigt das Rad weiter als verbunden mit den letzten Werten an. Der erste Lesevorgang erfolgt etwa 12 s nach dem Verbinden (bei Fehlschlag alle 10 s erneut, höchstens 5-mal), danach einmal pro Minute. **Experimentell**; der Config-Dump im Log zeigt das letzte Ergebnis (`Phone-style reads (energy, assist modes): …`); nach dem ersten Lesevorgang listet das Log außerdem die Namen der Unterstützungsstufen des Rads für `mode:` auf.
+¹ Optional (`energy_delivered:`, `assist_mode_distances:`, `drive_unit_operating_hours:`, `battery_capacity:`, `battery_health:`, `charge_cycles:` im YAML). Gesamte vom Akku abgegebene Energie, gefahrene Strecke je Unterstützungsstufe, Betriebsstunden der Antriebseinheit, aktuelle Akkukapazität, Akkugesundheit und Ladezyklen. Die Werte gehören nicht zur LDI, sondern kommen aus Boschs proprietärem BLE-Service `0x0010` (siehe [ENERGY.md](ENERGY.md)), den das Rad nur Verbindungen im Stil eines Handys anbietet. Das Rad nutzt für beide Verbindungsarten dieselbe Adresse, und es ist immer nur eine Verbindung zu ihm möglich. Für jeden Lesevorgang trennt die Bridge deshalb kurz die LDI-Verbindung, verbindet sich wie ein Handy mit dem Rad, liest die Werte und lässt das Rad sich wieder verbinden. Die Live-Daten pausieren dabei etwa 5 Sekunden; Home Assistant zeigt das Rad weiter als verbunden mit den letzten Werten an. Der erste Lesevorgang erfolgt etwa 12 s nach dem Verbinden (bei Fehlschlag alle 10 s erneut, höchstens 5-mal), danach einmal pro Minute. **Experimentell**; der Config-Dump im Log zeigt das letzte Ergebnis (`Phone-style reads (energy, assist modes): …`); nach dem ersten Lesevorgang listet das Log außerdem die Namen der Unterstützungsstufen des Rads für `mode:` auf.
 
 > **Hinweis zu `system_locked`:** Das ist der offizielle LDI-Flag `system_locked` (Feld 21 im Bosch-Protobuf), **nicht** die Verbraucher-Funktion „eBike Lock" (Diebstahlsperre). In der Praxis bleibt er im Normalbetrieb und beim Laden auf *aufgeschlossen* - die eBike-Lock-Sperre greift beim Ausschalten des Rades, also genau dann, wenn die Bridge keine BLE-Verbindung hat und nichts lesen kann. Dieser Sensor eignet sich daher **nicht** für „Ist mein Rad abgeschlossen?" und zeigt normalerweise „aufgeschlossen". (Wegen der `lock`-Geräteklasse bedeutet in Home Assistant AN = aufgeschlossen.)
 

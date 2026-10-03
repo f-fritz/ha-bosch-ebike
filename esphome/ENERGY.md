@@ -1,10 +1,12 @@
-# Lifetime energy and distance per assist mode
+# Lifetime energy, assist mode distances and battery values
 
 The Flow app shows how much energy the battery has delivered over its whole
 life (for example "20.0 kWh") and how far the bike has been ridden in each
-assist mode, including OFF. Neither is part of the official Live Data
-Interface (LDI). Both come from Bosch's older proprietary BLE protocol, which
-the bridge speaks just enough of to read these values.
+assist mode, including OFF. Battery capacity, charge cycles and the drive
+unit's operating hours are also available. None of this is part of the
+official Live Data Interface (LDI). It all comes from Bosch's older
+proprietary BLE protocol, which the bridge speaks just enough of to read these
+values.
 
 Enable them under the `bosch_ebike_ldi` sensor platform (see
 [example-bridge.yaml](example-bridge.yaml)):
@@ -14,6 +16,14 @@ sensor:
   - platform: bosch_ebike_ldi
     energy_delivered:
       name: "eBike Energy Delivered"
+    drive_unit_operating_hours:
+      name: "eBike Drive Unit Operating Hours"
+    battery_capacity:
+      name: "eBike Battery Capacity"
+    battery_health:
+      name: "eBike Battery Health"
+    charge_cycles:
+      name: "eBike Charge Cycles"
     assist_mode_distances:
       - mode: "OFF"
         name: "eBike Distance OFF"
@@ -28,7 +38,11 @@ active mode, for example
 so you can copy the names from there. Matching by name means reordering the
 modes in the Flow app does not mix up the statistics.
 
-Both are **experimental** and so far tested on one bike (Smart System).
+Battery health is the current capacity divided by the capacity when new.
+Charge cycles are full-cycle equivalents (two half charges count as one).
+
+All of these are **experimental** and so far tested on one bike (Smart
+System).
 
 ## How the bridge reads them
 
@@ -144,6 +158,21 @@ On the test bike the five distances (OFF, ECO+, ECO, TOUR+, AUTO) matched the
 Flow app and added up to the odometer. Field 2 is not
 identified yet and is not exposed.
 
+### Battery and drive unit values
+
+Plain reads like `0x009c`, value in protobuf field 1 (a value of 0 comes back
+as an empty payload):
+
+| ID | Unit | Sensor | Example |
+|---|---|---|---|
+| `0x1819` | h | `drive_unit_operating_hours` | 500 (unit matches the owner's reading) |
+| `0x00b4` | 0.1 Wh | `battery_capacity` | 5000 = 500.0 Wh (scale matches the cloud value) |
+| `0x0096` | Wh | used for `battery_health` | capacity when new, inferred |
+| `0x00b0` + `0x00b1` | 0.1 cycles | `charge_cycles` (sum) | 250 + 150 = 40.0 (sum matches) |
+
+Health is capacity / capacity when new, in line with a USB diagnosis. `0x00b0`/`0x00b1` are probably charge cycles on
+and off the bike; which is which is not confirmed, so only the sum is exposed.
+
 ### Confidence
 
 - Verified: the read works over the bridge with the existing LDI bond, and
@@ -171,5 +200,5 @@ failed; please report it together with the log.
 ## Not supported yet
 
 - The dual-bike component (`bosch_ebike_ldi_dual`).
-- Other values from the same protocol (battery health, motor hours, charge
-  cycles are candidates), which would use the same read cycle.
+- Further values from the same protocol (e.g. charge cycles on/off bike
+  separately, field 2 of `0x108c`), which would use the same read cycle.

@@ -63,6 +63,18 @@ static constexpr uint16_t LEGACY_ID_ENERGY_DELIVERED = 0x009c;
 static constexpr uint16_t LEGACY_ID_ACTIVE_MODES = 0x184e;
 static constexpr uint16_t LEGACY_ID_MODE_NAMES = 0x180c;
 static constexpr uint16_t LEGACY_ID_MODE_DISTANCE = 0x108c;
+// Further battery / drive unit values, all plain reads with the value in
+// protobuf field 1 (varint). Matched against the owner's known values on the
+// test bike: operating hours, capacity, charge cycles, health.
+enum ExtraValue : uint8_t {
+  EXTRA_OPERATING_HOURS,  // 0x1819, h
+  EXTRA_CAPACITY,         // 0x00b4, 0.1 Wh
+  EXTRA_CAPACITY_NEW,     // 0x0096, Wh (capacity when new, inferred)
+  EXTRA_CYCLES_A,         // 0x00b0, 0.1 cycles (probably on bike)
+  EXTRA_CYCLES_B,         // 0x00b1, 0.1 cycles (probably off bike)
+  EXTRA_COUNT,
+};
+static const uint16_t EXTRA_IDS[EXTRA_COUNT] = {0x1819, 0x00b4, 0x0096, 0x00b0, 0x00b1};
 // The bike only runs this protocol on connections where IT is the peripheral
 // (like with the Flow app or nRF Connect), never on the LDI accessory link
 // where the bike is the central. So the bridge connects to the bike itself,
@@ -195,6 +207,12 @@ struct ModesContext {
   uint16_t distance_mask{0};    // bit i = distance for slot i received
 };
 static ModesContext g_modes;
+// Extra values read in the current session (reset at session start).
+struct ExtrasContext {
+  uint32_t values[EXTRA_COUNT];
+  uint8_t received_mask{0};
+};
+static ExtrasContext g_extras;
 // Outcome of the last session, kept past the disconnect for loop().
 static bool g_session_ok = false;
 // Log the full mode list at INFO only once per boot (DEBUG afterwards).
@@ -1063,6 +1081,18 @@ static void process_legacy_message(const uint8_t *d, size_t len) {
     handle_mode_distance(d[4] & 0x0f, payload, end);
     return;
   }
+  for (uint8_t i = 0; i < EXTRA_COUNT; i++) {
+    if (id != EXTRA_IDS[i] || (d[0] & 0x80)) continue;
+    // Read response, status 0x1N. Protobuf omits fields that are 0, so an
+    // empty payload means the value is 0.
+    if ((d[4] & 0xf0) != 0x10) return;
+    uint32_t v = 0;
+    if (payload_len > 0 && !decode_field1_varint(payload, payload_len, v)) return;
+    g_extras.values[i] = v;
+    g_extras.received_mask |= uint8_t(1u << i);
+    ESP_LOGD(TAG, "Energy: 0x%04x = %u", id, (unsigned) v);
+    return;
+  }
   if (id != LEGACY_ID_ENERGY_DELIVERED) {
     ESP_LOGV(TAG, "Energy: ignoring data ID 0x%04x", id);
     return;
@@ -1133,7 +1163,7 @@ static void legacy_send_read(uint16_t id, const char *what) {
 // handshake the bike also sends requests of its own (IDs 0x2002, 0x2010,
 // 0x2030, 0x2100); nRF Connect ignored them and the read was still answered,
 // so the bridge ignores them too.
-static void legacy_send_handshake(bool want_energy, bool want_modes) {
+static void legacy_send_handshake(bool want_energy, bool want_modes, uint8_t extra_mask) {
   const uint8_t handshake[] = {
       0x10, 0x02, 0x01, 0x03,
       0x10, 0x03, 0x04, 0x00, 0xf4,
@@ -1149,6 +1179,9 @@ static void legacy_send_handshake(bool want_energy, bool want_modes) {
     // The 0x108c reads follow once 0x184e has listed the modes.
     legacy_send_read(LEGACY_ID_ACTIVE_MODES, "Energy TX read 0x184e");
     legacy_send_read(LEGACY_ID_MODE_NAMES, "Energy TX read 0x180c");
+  }
+  for (uint8_t i = 0; i < EXTRA_COUNT; i++) {
+    if (extra_mask & (1u << i)) legacy_send_read(EXTRA_IDS[i], "Energy TX read extra");
   }
   g_energy_status = "handshake and reads sent, no answer yet";
 }
@@ -1174,6 +1207,7 @@ static void energy_terminate(const char *why) {
 static bool energy_start_session() {
   g_energy = EnergyContext{};
   g_modes = ModesContext{};
+  g_extras = ExtrasContext{};
   g_session_ok = false;
   g_energy.started_ms = millis();
   // Set before connecting: the CONNECT event (NimBLE task) may clear it at once.
@@ -1348,7 +1382,8 @@ void BoschEbikeLdi::loop() {
 
   // Lifetime energy: pause LDI -> phone-style read -> resume LDI. See
   // LEGACY_ID_ENERGY_DELIVERED for why the LDI link has to pause.
-  if ((this->energy_delivered_sensor_ != nullptr || !this->mode_distance_sensors_.empty()) &&
+  if ((this->energy_delivered_sensor_ != nullptr || !this->mode_distance_sensors_.empty() ||
+       this->extra_read_mask_() != 0) &&
       g_ble_synced) {
     this->energy_loop_();
   }
@@ -1441,20 +1476,25 @@ void BoschEbikeLdi::energy_loop_() {
       } else if (g_energy.done) {
         // Already terminating; wait for the disconnect.
       } else if ((this->energy_delivered_sensor_ == nullptr || g_energy.got_energy) &&
-                 (this->mode_distance_sensors_.empty() || modes_complete())) {
+                 (this->mode_distance_sensors_.empty() || modes_complete()) &&
+                 (g_extras.received_mask & this->extra_read_mask_()) == this->extra_read_mask_()) {
         g_energy.done = true;
         g_session_ok = true;
         g_energy_status = "last read succeeded";
         this->publish_mode_distances_();
+        this->publish_extra_values_();
         energy_terminate("values received");
       } else if (now - g_energy.started_ms >= ENERGY_SESSION_TIMEOUT_MS) {
         if (strcmp(g_energy_status, "timed out without a value") != 0) {
-          ESP_LOGW(TAG, "Energy: session timed out (energy %s, modes: ids %d names %d distances 0x%x of %u)",
+          ESP_LOGW(TAG, "Energy: session timed out (energy %s, modes: ids %d names %d distances 0x%x of %u, "
+                        "extras 0x%02x of 0x%02x)",
                    g_energy.got_energy ? "received" : "missing", g_modes.ids_received,
-                   g_modes.names_received, g_modes.distance_mask, g_modes.count);
+                   g_modes.names_received, g_modes.distance_mask, g_modes.count,
+                   g_extras.received_mask, this->extra_read_mask_());
           g_energy_status = "timed out without a value";
-          // Publish whatever mode distances did arrive.
+          // Publish whatever did arrive.
           this->publish_mode_distances_();
+          this->publish_extra_values_();
           if (g_energy.connecting) {
             ble_gap_conn_cancel();
           } else {
@@ -1465,7 +1505,7 @@ void BoschEbikeLdi::energy_loop_() {
                  (g_energy.ctrl_seen || now - g_energy.ready_ms >= LEGACY_HANDSHAKE_FALLBACK_MS)) {
         g_energy.handshake_sent = true;
         legacy_send_handshake(this->energy_delivered_sensor_ != nullptr,
-                              !this->mode_distance_sensors_.empty());
+                              !this->mode_distance_sensors_.empty(), this->extra_read_mask_());
       }
       return;
     }
@@ -1515,6 +1555,37 @@ void BoschEbikeLdi::publish_mode_distances_() {
                entry.first.c_str());
   }
   g_modes_logged = true;
+}
+
+// Data IDs the configured battery / drive unit sensors need.
+uint8_t BoschEbikeLdi::extra_read_mask_() const {
+  uint8_t mask = 0;
+  if (this->operating_hours_sensor_ != nullptr) mask |= 1u << EXTRA_OPERATING_HOURS;
+  if (this->battery_capacity_sensor_ != nullptr) mask |= 1u << EXTRA_CAPACITY;
+  if (this->battery_health_sensor_ != nullptr)
+    mask |= (1u << EXTRA_CAPACITY) | (1u << EXTRA_CAPACITY_NEW);
+  if (this->charge_cycles_sensor_ != nullptr)
+    mask |= (1u << EXTRA_CYCLES_A) | (1u << EXTRA_CYCLES_B);
+  return mask;
+}
+
+void BoschEbikeLdi::publish_extra_values_() {
+  auto have = [](uint8_t idx) { return (g_extras.received_mask & (1u << idx)) != 0; };
+  const uint32_t *v = g_extras.values;
+  if (this->operating_hours_sensor_ != nullptr && have(EXTRA_OPERATING_HOURS))
+    this->operating_hours_sensor_->publish_state(v[EXTRA_OPERATING_HOURS]);
+  if (this->battery_capacity_sensor_ != nullptr && have(EXTRA_CAPACITY))
+    this->battery_capacity_sensor_->publish_state(v[EXTRA_CAPACITY] / 10.0f);
+  if (this->battery_health_sensor_ != nullptr && have(EXTRA_CAPACITY) && have(EXTRA_CAPACITY_NEW) &&
+      v[EXTRA_CAPACITY_NEW] > 0)
+    this->battery_health_sensor_->publish_state(v[EXTRA_CAPACITY] / 10.0f / v[EXTRA_CAPACITY_NEW] * 100.0f);
+  if (this->charge_cycles_sensor_ != nullptr && have(EXTRA_CYCLES_A) && have(EXTRA_CYCLES_B))
+    this->charge_cycles_sensor_->publish_state((v[EXTRA_CYCLES_A] + v[EXTRA_CYCLES_B]) / 10.0f);
+  if (g_extras.received_mask != 0) {
+    ESP_LOGD(TAG, "Energy: operating hours %u h, capacity %.1f Wh (new %u Wh), charge cycles %.1f + %.1f",
+             (unsigned) v[EXTRA_OPERATING_HOURS], v[EXTRA_CAPACITY] / 10.0f,
+             (unsigned) v[EXTRA_CAPACITY_NEW], v[EXTRA_CYCLES_A] / 10.0f, v[EXTRA_CYCLES_B] / 10.0f);
+  }
 }
 
 void BoschEbikeLdi::publish_decoded_() {
@@ -1571,7 +1642,8 @@ void BoschEbikeLdi::dump_config() {
   ESP_LOGCONFIG(TAG, "  Live Data Char: 0000eb21-eaa2-11e9-81b4-2a2ae2dbcce4");
   ESP_LOGCONFIG(TAG, "  Appearance: 0x0480 (Cycling)");
   ESP_LOGCONFIG(TAG, "  Status: v0.6 – advertising watchdog (issue #59)");
-  if (this->energy_delivered_sensor_ != nullptr || !this->mode_distance_sensors_.empty()) {
+  if (this->energy_delivered_sensor_ != nullptr || !this->mode_distance_sensors_.empty() ||
+      this->extra_read_mask_() != 0) {
     ESP_LOGCONFIG(TAG, "  Phone-style reads (energy, assist modes): %s", g_energy_status);
     ESP_LOGCONFIG(TAG, "    Energy sensor: %s, last value: %u Wh",
                   this->energy_delivered_sensor_ != nullptr ? "yes" : "no",
@@ -1580,9 +1652,14 @@ void BoschEbikeLdi::dump_config() {
                   (unsigned) this->mode_distance_sensors_.size());
     for (auto &entry : this->mode_distance_sensors_)
       ESP_LOGCONFIG(TAG, "      mode '%s'", entry.first.c_str());
+    ESP_LOGCONFIG(TAG, "    Battery/drive unit values: hours %s, capacity %s, health %s, cycles %s",
+                  this->operating_hours_sensor_ ? "yes" : "no",
+                  this->battery_capacity_sensor_ ? "yes" : "no",
+                  this->battery_health_sensor_ ? "yes" : "no",
+                  this->charge_cycles_sensor_ ? "yes" : "no");
     ESP_LOGCONFIG(TAG, "    Notifications received: %u", (unsigned) g_energy_rx_notifies);
   } else {
-    ESP_LOGCONFIG(TAG, "  Phone-style reads: no energy/assist mode sensors configured");
+    ESP_LOGCONFIG(TAG, "  Phone-style reads: no sensors configured that need them");
   }
 }
 

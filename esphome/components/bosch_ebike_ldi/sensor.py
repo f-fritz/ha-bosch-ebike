@@ -30,6 +30,10 @@ CONF_BATTERY_SOC = "battery_soc"
 CONF_ODOMETER = "odometer"
 CONF_ENERGY_DELIVERED = "energy_delivered"
 CONF_ASSIST_MODE_DISTANCES = "assist_mode_distances"
+CONF_DRIVE_UNIT_OPERATING_HOURS = "drive_unit_operating_hours"
+CONF_BATTERY_CAPACITY = "battery_capacity"
+CONF_BATTERY_HEALTH = "battery_health"
+CONF_CHARGE_CYCLES = "charge_cycles"
 CONF_MODE = "mode"
 
 UNIT_KMH = "km/h"
@@ -89,6 +93,32 @@ CONFIG_SCHEMA = cv.Schema(
         # phone-style read cycle as energy_delivered. `mode` is the name shown
         # on the display (e.g. "ECO+") or the internal mode ID; the log lists
         # all modes the bike reports.
+        # Battery / drive unit values from the same read cycle (ENERGY.md).
+        cv.Optional(CONF_DRIVE_UNIT_OPERATING_HOURS): sensor.sensor_schema(
+            unit_of_measurement="h",
+            accuracy_decimals=0,
+            device_class="duration",
+            state_class=STATE_CLASS_TOTAL_INCREASING,
+            icon="mdi:engine",
+        ),
+        cv.Optional(CONF_BATTERY_CAPACITY): sensor.sensor_schema(
+            unit_of_measurement="Wh",
+            accuracy_decimals=1,
+            device_class="energy_storage",
+            state_class=STATE_CLASS_MEASUREMENT,
+            icon="mdi:battery-high",
+        ),
+        cv.Optional(CONF_BATTERY_HEALTH): sensor.sensor_schema(
+            unit_of_measurement=UNIT_PERCENT,
+            accuracy_decimals=1,
+            state_class=STATE_CLASS_MEASUREMENT,
+            icon="mdi:battery-heart-variant",
+        ),
+        cv.Optional(CONF_CHARGE_CYCLES): sensor.sensor_schema(
+            accuracy_decimals=1,
+            state_class=STATE_CLASS_TOTAL_INCREASING,
+            icon="mdi:battery-sync",
+        ),
         cv.Optional(CONF_ASSIST_MODE_DISTANCES): cv.ensure_list(
             sensor.sensor_schema(
                 unit_of_measurement=UNIT_KILOMETER,
@@ -109,6 +139,10 @@ _SETTERS = {
     CONF_BATTERY_SOC: "set_battery_soc_sensor",
     CONF_ODOMETER: "set_odometer_sensor",
     CONF_ENERGY_DELIVERED: "set_energy_delivered_sensor",
+    CONF_DRIVE_UNIT_OPERATING_HOURS: "set_operating_hours_sensor",
+    CONF_BATTERY_CAPACITY: "set_battery_capacity_sensor",
+    CONF_BATTERY_HEALTH: "set_battery_health_sensor",
+    CONF_CHARGE_CYCLES: "set_charge_cycles_sensor",
 }
 
 

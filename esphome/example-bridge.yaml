@@ -257,6 +257,16 @@ sensor:
     # Experimental: distance ridden in each assist mode, read in the same
     # cycle. `mode` is the name shown on the display (or the internal mode
     # ID); the log lists all modes your bike reports. Adjust to your modes.
+    # Experimental: battery and drive unit values from the same cycle.
+    # Health = current capacity / capacity when new.
+    drive_unit_operating_hours:
+      name: "eBike Drive Unit Operating Hours"
+    battery_capacity:
+      name: "eBike Battery Capacity"
+    battery_health:
+      name: "eBike Battery Health"
+    charge_cycles:
+      name: "eBike Charge Cycles"
     assist_mode_distances:
       - mode: "OFF"
         name: "eBike Distance OFF"
