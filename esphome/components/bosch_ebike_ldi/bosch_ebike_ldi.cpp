@@ -64,17 +64,17 @@ static constexpr uint16_t LEGACY_ID_ACTIVE_MODES = 0x184e;
 static constexpr uint16_t LEGACY_ID_MODE_NAMES = 0x180c;
 static constexpr uint16_t LEGACY_ID_MODE_DISTANCE = 0x108c;
 // Further battery / drive unit values, all plain reads with the value in
-// protobuf field 1 (varint). Matched against the owner's known values on the
-// test bike: operating hours, capacity, charge cycles, health.
+// protobuf field 1 (varint). Checked on the test bike against the owner's
+// values (operating hours, capacity from the cloud, full charge cycles,
+// health) and a USB diagnosis report (names, SoH).
 enum ExtraValue : uint8_t {
-  EXTRA_OPERATING_HOURS,  // 0x1819, h
-  EXTRA_CAPACITY,         // 0x00b4, 0.1 Wh
-  EXTRA_CAPACITY_NEW,     // 0x0096, Wh (capacity when new, inferred)
-  EXTRA_CYCLES_A,         // 0x00b0, 0.1 cycles (probably on bike)
-  EXTRA_CYCLES_B,         // 0x00b1, 0.1 cycles (probably off bike)
+  EXTRA_OPERATING_HOURS,  // 0x1819 drive unit power-on time, h
+  EXTRA_CAPACITY,         // 0x00b4 battery total energy (capacity), 0.1 Wh
+  EXTRA_HEALTH,           // 0x00d8 battery state of health, %
+  EXTRA_CHARGE_CYCLES,    // 0x0096 number of full charge cycles, 0.1
   EXTRA_COUNT,
 };
-static const uint16_t EXTRA_IDS[EXTRA_COUNT] = {0x1819, 0x00b4, 0x0096, 0x00b0, 0x00b1};
+static const uint16_t EXTRA_IDS[EXTRA_COUNT] = {0x1819, 0x00b4, 0x00d8, 0x0096};
 // The bike only runs this protocol on connections where IT is the peripheral
 // (like with the Flow app or nRF Connect), never on the LDI accessory link
 // where the bike is the central. So the bridge connects to the bike itself,
@@ -1562,10 +1562,8 @@ uint8_t BoschEbikeLdi::extra_read_mask_() const {
   uint8_t mask = 0;
   if (this->operating_hours_sensor_ != nullptr) mask |= 1u << EXTRA_OPERATING_HOURS;
   if (this->battery_capacity_sensor_ != nullptr) mask |= 1u << EXTRA_CAPACITY;
-  if (this->battery_health_sensor_ != nullptr)
-    mask |= (1u << EXTRA_CAPACITY) | (1u << EXTRA_CAPACITY_NEW);
-  if (this->charge_cycles_sensor_ != nullptr)
-    mask |= (1u << EXTRA_CYCLES_A) | (1u << EXTRA_CYCLES_B);
+  if (this->battery_health_sensor_ != nullptr) mask |= 1u << EXTRA_HEALTH;
+  if (this->charge_cycles_sensor_ != nullptr) mask |= 1u << EXTRA_CHARGE_CYCLES;
   return mask;
 }
 
@@ -1576,15 +1574,14 @@ void BoschEbikeLdi::publish_extra_values_() {
     this->operating_hours_sensor_->publish_state(v[EXTRA_OPERATING_HOURS]);
   if (this->battery_capacity_sensor_ != nullptr && have(EXTRA_CAPACITY))
     this->battery_capacity_sensor_->publish_state(v[EXTRA_CAPACITY] / 10.0f);
-  if (this->battery_health_sensor_ != nullptr && have(EXTRA_CAPACITY) && have(EXTRA_CAPACITY_NEW) &&
-      v[EXTRA_CAPACITY_NEW] > 0)
-    this->battery_health_sensor_->publish_state(v[EXTRA_CAPACITY] / 10.0f / v[EXTRA_CAPACITY_NEW] * 100.0f);
-  if (this->charge_cycles_sensor_ != nullptr && have(EXTRA_CYCLES_A) && have(EXTRA_CYCLES_B))
-    this->charge_cycles_sensor_->publish_state((v[EXTRA_CYCLES_A] + v[EXTRA_CYCLES_B]) / 10.0f);
+  if (this->battery_health_sensor_ != nullptr && have(EXTRA_HEALTH))
+    this->battery_health_sensor_->publish_state(v[EXTRA_HEALTH]);
+  if (this->charge_cycles_sensor_ != nullptr && have(EXTRA_CHARGE_CYCLES))
+    this->charge_cycles_sensor_->publish_state(v[EXTRA_CHARGE_CYCLES] / 10.0f);
   if (g_extras.received_mask != 0) {
-    ESP_LOGD(TAG, "Energy: operating hours %u h, capacity %.1f Wh (new %u Wh), charge cycles %.1f + %.1f",
+    ESP_LOGD(TAG, "Energy: operating hours %u h, capacity %.1f Wh, health %u %%, charge cycles %.1f",
              (unsigned) v[EXTRA_OPERATING_HOURS], v[EXTRA_CAPACITY] / 10.0f,
-             (unsigned) v[EXTRA_CAPACITY_NEW], v[EXTRA_CYCLES_A] / 10.0f, v[EXTRA_CYCLES_B] / 10.0f);
+             (unsigned) v[EXTRA_HEALTH], v[EXTRA_CHARGE_CYCLES] / 10.0f);
   }
 }
 

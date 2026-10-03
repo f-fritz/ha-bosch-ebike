@@ -38,8 +38,8 @@ active mode, for example
 so you can copy the names from there. Matching by name means reordering the
 modes in the Flow app does not mix up the statistics.
 
-Battery health is the current capacity divided by the capacity when new.
-Charge cycles are full-cycle equivalents (two half charges count as one).
+Battery health is the battery's own state-of-health value. Charge cycles are
+full-cycle equivalents (two half charges count as one).
 
 All of these are **experimental** and so far tested on one bike (Smart
 System).
@@ -161,17 +161,20 @@ identified yet and is not exposed.
 ### Battery and drive unit values
 
 Plain reads like `0x009c`, value in protobuf field 1 (a value of 0 comes back
-as an empty payload):
+as an empty payload). Names from a USB diagnosis report
+([bosch-bes3-reader](https://github.com/rweijnen/bosch-bes3-reader)); units
+checked against the owner's values, since some units in that report are off
+(it shows hours as "s", and 0.1 Wh steps as "Wh").
 
-| ID | Unit | Sensor | Example |
-|---|---|---|---|
-| `0x1819` | h | `drive_unit_operating_hours` | 500 (unit matches the owner's reading) |
-| `0x00b4` | 0.1 Wh | `battery_capacity` | 5000 = 500.0 Wh (scale matches the cloud value) |
-| `0x0096` | Wh | used for `battery_health` | capacity when new, inferred |
-| `0x00b0` + `0x00b1` | 0.1 cycles | `charge_cycles` (sum) | 250 + 150 = 40.0 (sum matches) |
+| ID | Name (USB report) | Unit | Sensor | Example |
+|---|---|---|---|---|
+| `0x1819` | POWER_ON_TIME | h | `drive_unit_operating_hours` | 500 (unit matches the owner's reading) |
+| `0x00b4` | TOTAL_ENERGY | 0.1 Wh | `battery_capacity` | 5000 = 500.0 Wh (scale matches the cloud value) |
+| `0x00d8` | STATE_OF_HEALTH | % | `battery_health` | 90 (matches the USB report) |
+| `0x0096` | NUMBER_OF_FULL_CHARGE_CYCLES | 0.1 | `charge_cycles` | 400 = 40.0 (scale matches the owner's value) |
 
-Health is capacity / capacity when new, in line with a USB diagnosis. `0x00b0`/`0x00b1` are probably charge cycles on
-and off the bike; which is which is not confirmed, so only the sum is exposed.
+`0x00b0` and `0x00b1` are full charge cycles on and off the bike
+(0.1 units). They are not exposed yet.
 
 ### Confidence
 

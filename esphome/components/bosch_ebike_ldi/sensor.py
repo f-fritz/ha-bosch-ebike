@@ -110,7 +110,7 @@ CONFIG_SCHEMA = cv.Schema(
         ),
         cv.Optional(CONF_BATTERY_HEALTH): sensor.sensor_schema(
             unit_of_measurement=UNIT_PERCENT,
-            accuracy_decimals=1,
+            accuracy_decimals=0,
             state_class=STATE_CLASS_MEASUREMENT,
             icon="mdi:battery-heart-variant",
         ),
