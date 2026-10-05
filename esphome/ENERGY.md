@@ -72,7 +72,9 @@ disconnected after all.
 
 Timing: the first read happens about 12 s after the bike connects. Until a
 read has succeeded on that connection, failures are retried every 10 s (at
-most 5 times); after that the value is read once a minute.
+most 5 times); after that the value is read once a minute. The interval can
+be changed with `energy_read_interval:` (minimum 30 s) in the
+`bosch_ebike_ldi:` block, e.g. `energy_read_interval: 5min`.
 
 The config dump in the log (printed whenever a log viewer attaches) shows the
 result of the last attempt, for example
@@ -155,8 +157,13 @@ otherwise it is a response (`id = (d[0] << 8) | d[1]`, payload from byte 5).
 3. Response: `10 8c c0 80 5N {1: {1: distance_m, 2: unknown}}`.
 
 On the test bike the five distances (OFF, ECO+, ECO, TOUR+, AUTO) matched the
-Flow app and added up to the odometer. Field 2 is not
-identified yet and is not exposed.
+Flow app and added up to the odometer.
+
+Field 2 is exposed via `assist_mode_energies:` (same `mode:` matching) and is
+most likely the motor energy per mode in Wh: it gives plausible consumption
+per mode (lowest in ECO+, highest in TOUR+), it did not change when the
+bike was pushed 2 m in ECO+, and the sum stays below the battery's
+total energy delivered (the rest: light, electronics, losses). Unverified.
 
 ### Battery and drive unit values
 
@@ -173,8 +180,23 @@ checked against the owner's values, since some units in that report are off
 | `0x00d8` | STATE_OF_HEALTH | % | `battery_health` | 90 (matches the USB report) |
 | `0x0096` | NUMBER_OF_FULL_CHARGE_CYCLES | 0.1 | `charge_cycles` | 400 = 40.0 (scale matches the owner's value) |
 
-`0x00b0` and `0x00b1` are full charge cycles on and off the bike
-(0.1 units). They are not exposed yet.
+| `0x00b0` / `0x00b1` | FULL_CHARGE_CYCLES_ON_BIKE / _OFF_BIKE | 0.1 | `charge_cycles_on_bike` / `_off_bike` | 25.0 / 15.0 (sum = full charge cycles) |
+| `0x0091` | REMAINING_ENERGY_FOR_RIDER | 0.1 Wh | `remaining_energy_for_rider` | 300.0 Wh, falls slowly while switched on |
+| `0x0092` | REMAINING_ENERGY | 0.1 Wh | `remaining_energy` | 310.0 Wh (USB only so far) |
+| `0x008c` | PRESENT_CELL_VOLTAGE (pack voltage) | mV assumed | `pack_voltage` | 36.000 V (USB only, raw scale unverified) |
+| `0x009d` | DURATION_IN_THERMAL_PROTECTION | s assumed | `thermal_protection_time` | 0 (USB only, unit unverified) |
+| `0x1809` | ASSIST_MODE (slot index) | – | text sensor `assist_mode` | 1 = ECO+ |
+
+The values marked "USB only" were read with the USB diagnosis tool but not
+yet over BLE. The bridge requests them anyway. If the bike refuses one
+(error reply: requester byte without bit 7, payload = error code), the log
+shows `bike refused 0x…, error code N` once and that sensor stays
+unavailable; the read cycle does not wait for it. After the first read the
+log also lists every value with its raw number, so the scales can be checked.
+
+The current assist mode (`text_sensor` platform, `assist_mode:`) maps the slot
+index from `0x1809` to the names from `0x180c`. It is only refreshed once per
+read cycle, so it shows the mode at the last read, not live.
 
 ### Confidence
 
@@ -203,5 +225,5 @@ failed; please report it together with the log.
 ## Not supported yet
 
 - The dual-bike component (`bosch_ebike_ldi_dual`).
-- Further values from the same protocol (e.g. charge cycles on/off bike
-  separately, field 2 of `0x108c`), which would use the same read cycle.
+- Further values from the same protocol (stored fault count, a second
+  battery via IDs + `0x0200`), which would use the same read cycle.

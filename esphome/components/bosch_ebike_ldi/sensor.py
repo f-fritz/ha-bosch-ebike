@@ -34,6 +34,13 @@ CONF_DRIVE_UNIT_OPERATING_HOURS = "drive_unit_operating_hours"
 CONF_BATTERY_CAPACITY = "battery_capacity"
 CONF_BATTERY_HEALTH = "battery_health"
 CONF_CHARGE_CYCLES = "charge_cycles"
+CONF_CHARGE_CYCLES_ON_BIKE = "charge_cycles_on_bike"
+CONF_CHARGE_CYCLES_OFF_BIKE = "charge_cycles_off_bike"
+CONF_REMAINING_ENERGY = "remaining_energy"
+CONF_REMAINING_ENERGY_FOR_RIDER = "remaining_energy_for_rider"
+CONF_PACK_VOLTAGE = "pack_voltage"
+CONF_THERMAL_PROTECTION_TIME = "thermal_protection_time"
+CONF_ASSIST_MODE_ENERGIES = "assist_mode_energies"
 CONF_MODE = "mode"
 
 UNIT_KMH = "km/h"
@@ -119,6 +126,57 @@ CONFIG_SCHEMA = cv.Schema(
             state_class=STATE_CLASS_TOTAL_INCREASING,
             icon="mdi:battery-sync",
         ),
+        cv.Optional(CONF_CHARGE_CYCLES_ON_BIKE): sensor.sensor_schema(
+            accuracy_decimals=1,
+            state_class=STATE_CLASS_TOTAL_INCREASING,
+            icon="mdi:battery-sync",
+        ),
+        cv.Optional(CONF_CHARGE_CYCLES_OFF_BIKE): sensor.sensor_schema(
+            accuracy_decimals=1,
+            state_class=STATE_CLASS_TOTAL_INCREASING,
+            icon="mdi:battery-sync-outline",
+        ),
+        # Energy left in the battery, and the part usable by the rider
+        # (smaller: excludes a reserve).
+        cv.Optional(CONF_REMAINING_ENERGY): sensor.sensor_schema(
+            unit_of_measurement="Wh",
+            accuracy_decimals=1,
+            device_class="energy_storage",
+            state_class=STATE_CLASS_MEASUREMENT,
+            icon="mdi:battery-medium",
+        ),
+        cv.Optional(CONF_REMAINING_ENERGY_FOR_RIDER): sensor.sensor_schema(
+            unit_of_measurement="Wh",
+            accuracy_decimals=1,
+            device_class="energy_storage",
+            state_class=STATE_CLASS_MEASUREMENT,
+            icon="mdi:battery-medium",
+        ),
+        # Unverified over BLE so far (only seen via USB diagnosis).
+        cv.Optional(CONF_PACK_VOLTAGE): sensor.sensor_schema(
+            unit_of_measurement="V",
+            accuracy_decimals=2,
+            device_class="voltage",
+            state_class=STATE_CLASS_MEASUREMENT,
+        ),
+        cv.Optional(CONF_THERMAL_PROTECTION_TIME): sensor.sensor_schema(
+            unit_of_measurement="s",
+            accuracy_decimals=0,
+            device_class="duration",
+            state_class=STATE_CLASS_TOTAL_INCREASING,
+            icon="mdi:thermometer-alert",
+        ),
+        # Motor energy per assist mode (0x108c field 2, most likely Wh;
+        # unverified). Same `mode` matching as assist_mode_distances.
+        cv.Optional(CONF_ASSIST_MODE_ENERGIES): cv.ensure_list(
+            sensor.sensor_schema(
+                unit_of_measurement="Wh",
+                accuracy_decimals=0,
+                device_class="energy",
+                state_class=STATE_CLASS_TOTAL_INCREASING,
+                icon="mdi:lightning-bolt",
+            ).extend({cv.Required(CONF_MODE): cv.string_strict})
+        ),
         cv.Optional(CONF_ASSIST_MODE_DISTANCES): cv.ensure_list(
             sensor.sensor_schema(
                 unit_of_measurement=UNIT_KILOMETER,
@@ -143,6 +201,12 @@ _SETTERS = {
     CONF_BATTERY_CAPACITY: "set_battery_capacity_sensor",
     CONF_BATTERY_HEALTH: "set_battery_health_sensor",
     CONF_CHARGE_CYCLES: "set_charge_cycles_sensor",
+    CONF_CHARGE_CYCLES_ON_BIKE: "set_charge_cycles_on_bike_sensor",
+    CONF_CHARGE_CYCLES_OFF_BIKE: "set_charge_cycles_off_bike_sensor",
+    CONF_REMAINING_ENERGY: "set_remaining_energy_sensor",
+    CONF_REMAINING_ENERGY_FOR_RIDER: "set_remaining_energy_for_rider_sensor",
+    CONF_PACK_VOLTAGE: "set_pack_voltage_sensor",
+    CONF_THERMAL_PROTECTION_TIME: "set_thermal_protection_time_sensor",
 }
 
 
@@ -155,3 +219,6 @@ async def to_code(config):
     for conf in config.get(CONF_ASSIST_MODE_DISTANCES, []):
         sens = await sensor.new_sensor(conf)
         cg.add(parent.add_assist_mode_distance_sensor(conf[CONF_MODE], sens))
+    for conf in config.get(CONF_ASSIST_MODE_ENERGIES, []):
+        sens = await sensor.new_sensor(conf)
+        cg.add(parent.add_assist_mode_energy_sensor(conf[CONF_MODE], sens))

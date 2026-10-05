@@ -21,18 +21,26 @@ except ImportError:
 
 CODEOWNERS = ["@Xunil99"]
 DEPENDENCIES = ["esp32"]
-AUTO_LOAD = ["binary_sensor", "sensor"]
+AUTO_LOAD = ["binary_sensor", "sensor", "text_sensor"]
 MULTI_CONF = False
 
 bosch_ebike_ldi_ns = cg.esphome_ns.namespace("bosch_ebike_ldi")
 BoschEbikeLdi = bosch_ebike_ldi_ns.class_("BoschEbikeLdi", cg.Component)
 
 CONF_DEVICE_NAME = "device_name"
+CONF_ENERGY_READ_INTERVAL = "energy_read_interval"
 
 CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.declare_id(BoschEbikeLdi),
         cv.Optional(CONF_DEVICE_NAME, default="HA eBike Bridge"): cv.string,
+        # How often the phone-style values (energy delivered, assist mode
+        # distances, battery data) are read; each read pauses the live data
+        # for ~5 s, so keep this well above that.
+        cv.Optional(CONF_ENERGY_READ_INTERVAL, default="60s"): cv.All(
+            cv.positive_time_period_milliseconds,
+            cv.Range(min=core.TimePeriod(seconds=30)),
+        ),
     }
 ).extend(cv.COMPONENT_SCHEMA)
 
@@ -41,6 +49,7 @@ async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     cg.add(var.set_device_name(config[CONF_DEVICE_NAME]))
+    cg.add(var.set_energy_read_interval(config[CONF_ENERGY_READ_INTERVAL]))
 
     # ESP-IDF only - NimBLE is the host stack we depend on
     cg.add_build_flag("-DBOSCH_EBIKE_LDI_NIMBLE")

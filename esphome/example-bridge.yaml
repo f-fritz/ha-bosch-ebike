@@ -160,7 +160,7 @@ web_server:
 # This way you always get the latest fixes without copying files around.
 # Pin to a tag (e.g. @v1.10.0) instead of @main if you want reproducible builds.
 external_components:
-  - source: github://Xunil99/ha-bosch-ebike@main
+  - source: github://f-fritz/ha-bosch-ebike@main
     components: [bosch_ebike_ldi]
     refresh: 1d
 
@@ -249,9 +249,9 @@ sensor:
             }
     odometer:
       name: "eBike Odometer (Live)"
-    # Experimental: lifetime energy delivered by the battery. Read once a
-    # minute while the bike is connected; each read pauses the live data
-    # for ~5 s (see ENERGY.md).
+    # Experimental: lifetime energy delivered by the battery. Read every
+    # `energy_read_interval` (default 60s) while the bike is connected; each
+    # read pauses the live data for ~5 s (see ENERGY.md).
     energy_delivered:
       name: "eBike Energy Delivered"
     # Experimental: distance ridden in each assist mode, read in the same
@@ -267,6 +267,32 @@ sensor:
       name: "eBike Battery Health"
     charge_cycles:
       name: "eBike Charge Cycles"
+    charge_cycles_on_bike:
+      name: "eBike Charge Cycles On Bike"
+    charge_cycles_off_bike:
+      name: "eBike Charge Cycles Off Bike"
+    remaining_energy_for_rider:
+      name: "eBike Remaining Energy"
+    # Only seen via USB diagnosis so far; if the bike refuses them over BLE,
+    # the log says so and they stay unavailable.
+    remaining_energy:
+      name: "eBike Remaining Energy (Total)"
+    pack_voltage:
+      name: "eBike Battery Voltage"
+    thermal_protection_time:
+      name: "eBike Time in Thermal Protection"
+    # Motor energy per assist mode (probably Wh; unverified).
+    assist_mode_energies:
+      - mode: "OFF"
+        name: "eBike Motor Energy OFF"
+      - mode: "ECO+"
+        name: "eBike Motor Energy ECO+"
+      - mode: "ECO"
+        name: "eBike Motor Energy ECO"
+      - mode: "TOUR+"
+        name: "eBike Motor Energy TOUR+"
+      - mode: "AUTO"
+        name: "eBike Motor Energy AUTO"
     assist_mode_distances:
       - mode: "OFF"
         name: "eBike Distance OFF"
@@ -314,6 +340,13 @@ sensor:
       if (s < cv_start) { mins += (cv_start - s) / rate; s = cv_start; }
       mins += (100.0f - s) / (rate / cv_factor);
       return mins;
+
+text_sensor:
+  # Experimental: current assist mode (e.g. "ECO+"), updated once per read
+  # cycle (once a minute), not live.
+  - platform: bosch_ebike_ldi
+    assist_mode:
+      name: "eBike Assist Mode"
 
 binary_sensor:
   - platform: bosch_ebike_ldi

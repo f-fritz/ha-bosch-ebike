@@ -58,23 +58,37 @@ static const uint8_t LEGACY_WRITE_CHR_UUID128[16] = {
 static constexpr uint16_t LEGACY_ID_ENERGY_DELIVERED = 0x009c;
 // Distance per assist mode: active mode IDs in slot order (0x184e), slot
 // names (0x180c, slot 0 = OFF), and one parameterised read of 0x108c per mode
-// that returns {1: {1: distance_m, 2: unknown}}. Slot 0 is always OFF with
-// the mode ID "0". The distances add up to the odometer.
+// that returns {1: {1: distance_m, 2: energy}}. Slot 0 is always OFF with
+// the mode ID "0". The distances add up to the odometer. Field 2 is most
+// likely the motor energy in Wh (plausible Wh/km per mode, does not change
+// when the bike is pushed); unverified.
 static constexpr uint16_t LEGACY_ID_ACTIVE_MODES = 0x184e;
 static constexpr uint16_t LEGACY_ID_MODE_NAMES = 0x180c;
 static constexpr uint16_t LEGACY_ID_MODE_DISTANCE = 0x108c;
-// Further battery / drive unit values, all plain reads with the value in
-// protobuf field 1 (varint). Checked on the test bike against the owner's
-// values (operating hours, capacity from the cloud, full charge cycles,
-// health) and a USB diagnosis report (names, SoH).
-enum ExtraValue : uint8_t {
-  EXTRA_OPERATING_HOURS,  // 0x1819 drive unit power-on time, h
-  EXTRA_CAPACITY,         // 0x00b4 battery total energy (capacity), 0.1 Wh
-  EXTRA_HEALTH,           // 0x00d8 battery state of health, %
-  EXTRA_CHARGE_CYCLES,    // 0x0096 number of full charge cycles, 0.1
-  EXTRA_COUNT,
+// Further battery / drive unit values (enum ExtraValue in the header), all
+// plain reads with the value in protobuf field 1 (varint). Names from a USB
+// diagnosis report (bosch-bes3-reader); scales checked against the owner's
+// values where possible (operating hours, capacity from the cloud, full
+// charge cycles, SoH). Marked "unverified" where only the USB tool's
+// interpretation exists.
+struct ExtraDef {
+  uint16_t id;
+  float scale;  // raw * scale = published value
+  const char *name;
 };
-static const uint16_t EXTRA_IDS[EXTRA_COUNT] = {0x1819, 0x00b4, 0x00d8, 0x0096};
+static const ExtraDef EXTRA_DEFS[EXTRA_COUNT] = {
+    {0x1819, 1.0f, "operating hours (h)"},                     // EXTRA_OPERATING_HOURS
+    {0x00b4, 0.1f, "battery capacity (Wh)"},                   // EXTRA_CAPACITY
+    {0x00d8, 1.0f, "battery health (%)"},                      // EXTRA_HEALTH
+    {0x0096, 0.1f, "full charge cycles"},                      // EXTRA_CHARGE_CYCLES
+    {0x00b0, 0.1f, "full charge cycles on bike"},              // EXTRA_CYCLES_ON_BIKE
+    {0x00b1, 0.1f, "full charge cycles off bike"},             // EXTRA_CYCLES_OFF_BIKE
+    {0x0092, 0.1f, "remaining energy (Wh)"},                   // EXTRA_REMAINING_ENERGY
+    {0x0091, 0.1f, "remaining energy for rider (Wh)"},         // EXTRA_REMAINING_ENERGY_RIDER
+    {0x008c, 0.001f, "pack voltage (V, mV raw unverified)"},   // EXTRA_PACK_VOLTAGE
+    {0x009d, 1.0f, "time in thermal protection (s, unverified)"},  // EXTRA_THERMAL_PROTECTION
+    {0x1809, 1.0f, "current assist mode slot"},                // EXTRA_ASSIST_MODE
+};
 // The bike only runs this protocol on connections where IT is the peripheral
 // (like with the Flow app or nRF Connect), never on the LDI accessory link
 // where the bike is the central. So the bridge connects to the bike itself,
@@ -89,11 +103,12 @@ static constexpr uint32_t LEGACY_HANDSHAKE_FALLBACK_MS = 2000;
 // First read this long after the bike connected to the bridge (LDI setup and
 // the one-time GATT scan are done by then). Until a read has succeeded on
 // this connection, failed reads are retried every ENERGY_RETRY_MS (at most
-// ENERGY_FAST_RETRIES times); after that every ENERGY_READ_INTERVAL_MS.
+// ENERGY_FAST_RETRIES times); after that every g_energy_read_interval_ms
+// (`energy_read_interval:` in the YAML, default 60 s).
 static constexpr uint32_t ENERGY_FIRST_DELAY_MS = 12000;
 static constexpr uint32_t ENERGY_RETRY_MS = 10000;
 static constexpr uint8_t ENERGY_FAST_RETRIES = 5;
-static constexpr uint32_t ENERGY_READ_INTERVAL_MS = 60 * 1000;
+static uint32_t g_energy_read_interval_ms = 60 * 1000;
 static constexpr int32_t ENERGY_CONNECT_TIMEOUT_MS = 8000;
 // Hard limit for one connect/read/disconnect session.
 static constexpr uint32_t ENERGY_SESSION_TIMEOUT_MS = 20000;
@@ -198,25 +213,31 @@ struct ModeSlot {
   char id[24];
   char name[24];
   uint32_t distance_m;
+  uint32_t energy;  // 0x108c field 2, probably Wh
 };
 struct ModesContext {
   ModeSlot slots[MAX_MODE_SLOTS];
   uint8_t count{0};             // slots incl. OFF, known once ids_received
   bool ids_received{false};
   bool names_received{false};
+  uint8_t name_count{0};
   uint16_t distance_mask{0};    // bit i = distance for slot i received
 };
 static ModesContext g_modes;
 // Extra values read in the current session (reset at session start).
 struct ExtrasContext {
   uint32_t values[EXTRA_COUNT];
-  uint8_t received_mask{0};
+  uint16_t received_mask{0};
+  uint16_t unavailable_mask{0};  // bike answered with an error code
 };
 static ExtrasContext g_extras;
 // Outcome of the last session, kept past the disconnect for loop().
 static bool g_session_ok = false;
-// Log the full mode list at INFO only once per boot (DEBUG afterwards).
+// Log the full mode list / extra values at INFO only once per boot.
 static bool g_modes_logged = false;
+static bool g_extras_logged = false;
+// Data IDs the bike refused, logged once per boot each.
+static uint16_t g_extras_refusal_logged = 0;
 // The bike's identity address, learned from the LDI connection. The bike
 // uses the same public address when advertising to phones.
 static ble_addr_t g_bike_addr;
@@ -1011,10 +1032,11 @@ static void handle_mode_names(const uint8_t *p, const uint8_t *end) {
     if (f.field == 1 && f.wire_type == 2)
       copy_pb_string(g_modes.slots[i++].name, sizeof(g_modes.slots[0].name), f);
   }
+  g_modes.name_count = i;
   g_modes.names_received = true;
 }
 
-// 0x108c response: {1: {1: distance_m, 2: unknown}}.
+// 0x108c response: {1: {1: distance_m, 2: energy}}.
 static void handle_mode_distance(uint8_t slot, const uint8_t *p, const uint8_t *end) {
   if (slot >= g_modes.count) return;
   PbField f;
@@ -1026,6 +1048,8 @@ static void handle_mode_distance(uint8_t slot, const uint8_t *p, const uint8_t *
       if (g.field == 1 && g.wire_type == 0) {
         g_modes.slots[slot].distance_m = uint32_t(g.value);
         g_modes.distance_mask |= uint16_t(1u << slot);
+      } else if (g.field == 2 && g.wire_type == 0) {
+        g_modes.slots[slot].energy = uint32_t(g.value);
       }
     }
   }
@@ -1068,6 +1092,33 @@ static void process_legacy_message(const uint8_t *d, size_t len) {
     payload_len = len - 5;
   }
   const uint8_t *end = payload + payload_len;
+  // Error reply: bit 7 of the requester byte is cleared and the payload is an
+  // error code (e.g. 2 = NO_ROUTE_FOUND for a component that does not exist).
+  // Mark the value as unavailable so the session does not wait for it.
+  if (!(d[0] & 0x80) && !(d[2] & 0x80)) {
+    uint8_t code = payload_len > 0 ? payload[0] : 0;
+    for (uint8_t i = 0; i < EXTRA_COUNT; i++) {
+      if (id != EXTRA_DEFS[i].id) continue;
+      g_extras.unavailable_mask |= uint16_t(1u << i);
+      if (!(g_extras_refusal_logged & (1u << i))) {
+        g_extras_refusal_logged |= uint16_t(1u << i);
+        ESP_LOGW(TAG, "Energy: bike refused 0x%04x (%s), error code %u - sensor stays unavailable",
+                 id, EXTRA_DEFS[i].name, code);
+      }
+      return;
+    }
+    if (id == LEGACY_ID_ACTIVE_MODES) {
+      g_modes.ids_received = true;  // count stays 0 -> no distance reads
+    } else if (id == LEGACY_ID_MODE_NAMES) {
+      g_modes.names_received = true;
+    } else if (id == LEGACY_ID_MODE_DISTANCE) {
+      g_modes.distance_mask |= uint16_t(1u << (d[4] & 0x0f));
+    } else if (id == LEGACY_ID_ENERGY_DELIVERED) {
+      g_energy.got_energy = true;  // nothing more will come
+    }
+    ESP_LOGW(TAG, "Energy: bike refused 0x%04x, error code %u", id, code);
+    return;
+  }
   if (id == LEGACY_ID_ACTIVE_MODES && payload_len > 0) {
     handle_active_modes(payload, end);
     return;
@@ -1082,14 +1133,14 @@ static void process_legacy_message(const uint8_t *d, size_t len) {
     return;
   }
   for (uint8_t i = 0; i < EXTRA_COUNT; i++) {
-    if (id != EXTRA_IDS[i] || (d[0] & 0x80)) continue;
+    if (id != EXTRA_DEFS[i].id || (d[0] & 0x80)) continue;
     // Read response, status 0x1N. Protobuf omits fields that are 0, so an
     // empty payload means the value is 0.
     if ((d[4] & 0xf0) != 0x10) return;
     uint32_t v = 0;
     if (payload_len > 0 && !decode_field1_varint(payload, payload_len, v)) return;
     g_extras.values[i] = v;
-    g_extras.received_mask |= uint8_t(1u << i);
+    g_extras.received_mask |= uint16_t(1u << i);
     ESP_LOGD(TAG, "Energy: 0x%04x = %u", id, (unsigned) v);
     return;
   }
@@ -1163,7 +1214,8 @@ static void legacy_send_read(uint16_t id, const char *what) {
 // handshake the bike also sends requests of its own (IDs 0x2002, 0x2010,
 // 0x2030, 0x2100); nRF Connect ignored them and the read was still answered,
 // so the bridge ignores them too.
-static void legacy_send_handshake(bool want_energy, bool want_modes, uint8_t extra_mask) {
+static void legacy_send_handshake(bool want_energy, bool want_modes, bool want_names,
+                                  uint16_t extra_mask) {
   const uint8_t handshake[] = {
       0x10, 0x02, 0x01, 0x03,
       0x10, 0x03, 0x04, 0x00, 0xf4,
@@ -1179,9 +1231,12 @@ static void legacy_send_handshake(bool want_energy, bool want_modes, uint8_t ext
     // The 0x108c reads follow once 0x184e has listed the modes.
     legacy_send_read(LEGACY_ID_ACTIVE_MODES, "Energy TX read 0x184e");
     legacy_send_read(LEGACY_ID_MODE_NAMES, "Energy TX read 0x180c");
+  } else if (want_names) {
+    // Only the names, to turn the current assist mode slot into a name.
+    legacy_send_read(LEGACY_ID_MODE_NAMES, "Energy TX read 0x180c");
   }
   for (uint8_t i = 0; i < EXTRA_COUNT; i++) {
-    if (extra_mask & (1u << i)) legacy_send_read(EXTRA_IDS[i], "Energy TX read extra");
+    if (extra_mask & (1u << i)) legacy_send_read(EXTRA_DEFS[i].id, "Energy TX read extra");
   }
   g_energy_status = "handshake and reads sent, no answer yet";
 }
@@ -1238,7 +1293,7 @@ static void energy_finish_cycle(bool ok) {
   }
   bool fast_retry = !ok && !g_energy_read_ok_since_connect &&
                     g_energy_failed_reads <= ENERGY_FAST_RETRIES;
-  g_energy_next_ms = now + (fast_retry ? ENERGY_RETRY_MS : ENERGY_READ_INTERVAL_MS);
+  g_energy_next_ms = now + (fast_retry ? ENERGY_RETRY_MS : g_energy_read_interval_ms);
   ESP_LOGI(TAG, "Energy: read %s, next attempt in %u s - resuming LDI advertising",
            ok ? "succeeded" : "failed", (unsigned) ((g_energy_next_ms - now) / 1000));
   g_ldi_paused_for_energy = false;
@@ -1324,6 +1379,7 @@ static int energy_gap_event(struct ble_gap_event *event, void *arg) {
 void BoschEbikeLdi::setup() {
   g_instance = this;
   g_device_name_cache = this->device_name_;
+  g_energy_read_interval_ms = this->energy_read_interval_ms_;
 
   ESP_LOGI(TAG, "Initializing Bosch eBike LDI bridge (v0.1)");
 
@@ -1382,9 +1438,7 @@ void BoschEbikeLdi::loop() {
 
   // Lifetime energy: pause LDI -> phone-style read -> resume LDI. See
   // LEGACY_ID_ENERGY_DELIVERED for why the LDI link has to pause.
-  if ((this->energy_delivered_sensor_ != nullptr || !this->mode_distance_sensors_.empty() ||
-       this->extra_read_mask_() != 0) &&
-      g_ble_synced) {
+  if (this->wants_phone_style_reads_() && g_ble_synced) {
     this->energy_loop_();
   }
 
@@ -1436,7 +1490,7 @@ void BoschEbikeLdi::energy_loop_() {
       if (!bike_bond_present()) {
         g_energy_status = "no bond with the bike found";
         ESP_LOGW(TAG, "Energy: no bond with the bike in the store - not reading");
-        g_energy_next_ms = now + ENERGY_READ_INTERVAL_MS;
+        g_energy_next_ms = now + g_energy_read_interval_ms;
         return;
       }
       ESP_LOGI(TAG, "Energy: pausing the LDI link for a read");
@@ -1476,8 +1530,10 @@ void BoschEbikeLdi::energy_loop_() {
       } else if (g_energy.done) {
         // Already terminating; wait for the disconnect.
       } else if ((this->energy_delivered_sensor_ == nullptr || g_energy.got_energy) &&
-                 (this->mode_distance_sensors_.empty() || modes_complete()) &&
-                 (g_extras.received_mask & this->extra_read_mask_()) == this->extra_read_mask_()) {
+                 (!this->wants_modes_() || modes_complete()) &&
+                 (this->assist_mode_text_sensor_ == nullptr || g_modes.names_received) &&
+                 ((g_extras.received_mask | g_extras.unavailable_mask) & this->extra_read_mask_()) ==
+                     this->extra_read_mask_()) {
         g_energy.done = true;
         g_session_ok = true;
         g_energy_status = "last read succeeded";
@@ -1487,7 +1543,7 @@ void BoschEbikeLdi::energy_loop_() {
       } else if (now - g_energy.started_ms >= ENERGY_SESSION_TIMEOUT_MS) {
         if (strcmp(g_energy_status, "timed out without a value") != 0) {
           ESP_LOGW(TAG, "Energy: session timed out (energy %s, modes: ids %d names %d distances 0x%x of %u, "
-                        "extras 0x%02x of 0x%02x)",
+                        "extras 0x%03x of 0x%03x)",
                    g_energy.got_energy ? "received" : "missing", g_modes.ids_received,
                    g_modes.names_received, g_modes.distance_mask, g_modes.count,
                    g_extras.received_mask, this->extra_read_mask_());
@@ -1504,8 +1560,8 @@ void BoschEbikeLdi::energy_loop_() {
       } else if (g_energy.ready && !g_energy.handshake_sent &&
                  (g_energy.ctrl_seen || now - g_energy.ready_ms >= LEGACY_HANDSHAKE_FALLBACK_MS)) {
         g_energy.handshake_sent = true;
-        legacy_send_handshake(this->energy_delivered_sensor_ != nullptr,
-                              !this->mode_distance_sensors_.empty(), this->extra_read_mask_());
+        legacy_send_handshake(this->energy_delivered_sensor_ != nullptr, this->wants_modes_(),
+                              this->assist_mode_text_sensor_ != nullptr, this->extra_read_mask_());
       }
       return;
     }
@@ -1527,62 +1583,93 @@ void BoschEbikeLdi::energy_loop_() {
 
 // Publishes each configured assist-mode sensor whose mode (display name,
 // case-insensitive, or mode ID) was found with a distance in this session.
+// Slot index of the active mode with this display name (case-insensitive) or
+// mode ID, or -1.
+static int find_mode_slot(const std::string &key) {
+  for (uint8_t i = 0; i < g_modes.count; i++) {
+    const ModeSlot &m = g_modes.slots[i];
+    if (strcasecmp(key.c_str(), m.name) == 0 || strcmp(key.c_str(), m.id) == 0) return i;
+  }
+  return -1;
+}
+
+// Publishes each configured assist-mode distance / energy sensor whose mode
+// was found with a value in this session.
 void BoschEbikeLdi::publish_mode_distances_() {
-  if (this->mode_distance_sensors_.empty() || !g_modes.ids_received) return;
+  if (!this->wants_modes_() || !g_modes.ids_received) return;
   for (uint8_t i = 0; i < g_modes.count; i++) {
     const ModeSlot &m = g_modes.slots[i];
     bool have = g_modes.distance_mask & (1u << i);
     if (!g_modes_logged) {
-      ESP_LOGI(TAG, "Energy: assist mode slot %u: name '%s', mode ID '%s', distance %s%.1f km", i,
-               m.name, m.id, have ? "" : "(missing) ", m.distance_m / 1000.0f);
+      ESP_LOGI(TAG, "Energy: assist mode slot %u: name '%s', mode ID '%s', distance %s%.1f km, energy %u Wh",
+               i, m.name, m.id, have ? "" : "(missing) ", m.distance_m / 1000.0f, (unsigned) m.energy);
     } else {
-      ESP_LOGD(TAG, "Energy: assist mode '%s' (%s): %.1f km", m.name, m.id, m.distance_m / 1000.0f);
+      ESP_LOGD(TAG, "Energy: assist mode '%s' (%s): %.1f km, %u Wh", m.name, m.id,
+               m.distance_m / 1000.0f, (unsigned) m.energy);
     }
   }
-  for (auto &entry : this->mode_distance_sensors_) {
-    bool found = false;
-    for (uint8_t i = 0; i < g_modes.count; i++) {
-      const ModeSlot &m = g_modes.slots[i];
-      if (strcasecmp(entry.first.c_str(), m.name) != 0 && strcmp(entry.first.c_str(), m.id) != 0)
+  auto publish = [](std::vector<std::pair<std::string, sensor::Sensor *>> &list, bool energy) {
+    for (auto &entry : list) {
+      int i = find_mode_slot(entry.first);
+      if (i < 0) {
+        if (!g_modes_logged)
+          ESP_LOGW(TAG, "Energy: no active assist mode named '%s' - see the mode list above",
+                   entry.first.c_str());
         continue;
-      found = true;
-      if (g_modes.distance_mask & (1u << i))
-        entry.second->publish_state(m.distance_m / 1000.0f);
-      break;
+      }
+      if (!(g_modes.distance_mask & (1u << i))) continue;
+      const ModeSlot &m = g_modes.slots[i];
+      entry.second->publish_state(energy ? float(m.energy) : m.distance_m / 1000.0f);
     }
-    if (!found && !g_modes_logged)
-      ESP_LOGW(TAG, "Energy: no active assist mode named '%s' - see the mode list above",
-               entry.first.c_str());
-  }
+  };
+  publish(this->mode_distance_sensors_, false);
+  publish(this->mode_energy_sensors_, true);
   g_modes_logged = true;
 }
 
 // Data IDs the configured battery / drive unit sensors need.
-uint8_t BoschEbikeLdi::extra_read_mask_() const {
-  uint8_t mask = 0;
-  if (this->operating_hours_sensor_ != nullptr) mask |= 1u << EXTRA_OPERATING_HOURS;
-  if (this->battery_capacity_sensor_ != nullptr) mask |= 1u << EXTRA_CAPACITY;
-  if (this->battery_health_sensor_ != nullptr) mask |= 1u << EXTRA_HEALTH;
-  if (this->charge_cycles_sensor_ != nullptr) mask |= 1u << EXTRA_CHARGE_CYCLES;
+uint16_t BoschEbikeLdi::extra_read_mask_() const {
+  uint16_t mask = 0;
+  for (uint8_t i = 0; i < EXTRA_COUNT; i++) {
+    if (this->extra_sensors_[i] != nullptr) mask |= uint16_t(1u << i);
+  }
+  if (this->assist_mode_text_sensor_ != nullptr) mask |= uint16_t(1u << EXTRA_ASSIST_MODE);
   return mask;
 }
 
+bool BoschEbikeLdi::wants_modes_() const {
+  return !this->mode_distance_sensors_.empty() || !this->mode_energy_sensors_.empty();
+}
+
+bool BoschEbikeLdi::wants_phone_style_reads_() const {
+  return this->energy_delivered_sensor_ != nullptr || this->wants_modes_() ||
+         this->extra_read_mask_() != 0;
+}
+
 void BoschEbikeLdi::publish_extra_values_() {
-  auto have = [](uint8_t idx) { return (g_extras.received_mask & (1u << idx)) != 0; };
-  const uint32_t *v = g_extras.values;
-  if (this->operating_hours_sensor_ != nullptr && have(EXTRA_OPERATING_HOURS))
-    this->operating_hours_sensor_->publish_state(v[EXTRA_OPERATING_HOURS]);
-  if (this->battery_capacity_sensor_ != nullptr && have(EXTRA_CAPACITY))
-    this->battery_capacity_sensor_->publish_state(v[EXTRA_CAPACITY] / 10.0f);
-  if (this->battery_health_sensor_ != nullptr && have(EXTRA_HEALTH))
-    this->battery_health_sensor_->publish_state(v[EXTRA_HEALTH]);
-  if (this->charge_cycles_sensor_ != nullptr && have(EXTRA_CHARGE_CYCLES))
-    this->charge_cycles_sensor_->publish_state(v[EXTRA_CHARGE_CYCLES] / 10.0f);
-  if (g_extras.received_mask != 0) {
-    ESP_LOGD(TAG, "Energy: operating hours %u h, capacity %.1f Wh, health %u %%, charge cycles %.1f",
-             (unsigned) v[EXTRA_OPERATING_HOURS], v[EXTRA_CAPACITY] / 10.0f,
-             (unsigned) v[EXTRA_HEALTH], v[EXTRA_CHARGE_CYCLES] / 10.0f);
+  for (uint8_t i = 0; i < EXTRA_COUNT; i++) {
+    if (!(g_extras.received_mask & (1u << i))) continue;
+    float value = g_extras.values[i] * EXTRA_DEFS[i].scale;
+    if (!g_extras_logged) {
+      ESP_LOGI(TAG, "Energy: 0x%04x %s: raw %u -> %.3f", EXTRA_DEFS[i].id, EXTRA_DEFS[i].name,
+               (unsigned) g_extras.values[i], value);
+    } else {
+      ESP_LOGD(TAG, "Energy: %s = %.3f", EXTRA_DEFS[i].name, value);
+    }
+    if (this->extra_sensors_[i] != nullptr) this->extra_sensors_[i]->publish_state(value);
   }
+  // Current assist mode as text: slot index -> name from 0x180c.
+  if (this->assist_mode_text_sensor_ != nullptr && (g_extras.received_mask & (1u << EXTRA_ASSIST_MODE))) {
+    uint32_t slot = g_extras.values[EXTRA_ASSIST_MODE];
+    if (slot < g_modes.name_count) {
+      this->assist_mode_text_sensor_->publish_state(g_modes.slots[slot].name);
+    } else {
+      char buf[16];
+      snprintf(buf, sizeof(buf), "slot %u", (unsigned) slot);
+      this->assist_mode_text_sensor_->publish_state(buf);
+    }
+  }
+  if (g_extras.received_mask != 0) g_extras_logged = true;
 }
 
 void BoschEbikeLdi::publish_decoded_() {
@@ -1639,21 +1726,25 @@ void BoschEbikeLdi::dump_config() {
   ESP_LOGCONFIG(TAG, "  Live Data Char: 0000eb21-eaa2-11e9-81b4-2a2ae2dbcce4");
   ESP_LOGCONFIG(TAG, "  Appearance: 0x0480 (Cycling)");
   ESP_LOGCONFIG(TAG, "  Status: v0.6 – advertising watchdog (issue #59)");
-  if (this->energy_delivered_sensor_ != nullptr || !this->mode_distance_sensors_.empty() ||
-      this->extra_read_mask_() != 0) {
+  if (this->wants_phone_style_reads_()) {
     ESP_LOGCONFIG(TAG, "  Phone-style reads (energy, assist modes): %s", g_energy_status);
+    ESP_LOGCONFIG(TAG, "    Read interval: %u s", (unsigned) (g_energy_read_interval_ms / 1000));
     ESP_LOGCONFIG(TAG, "    Energy sensor: %s, last value: %u Wh",
                   this->energy_delivered_sensor_ != nullptr ? "yes" : "no",
                   (unsigned) this->energy_delivered_wh_);
-    ESP_LOGCONFIG(TAG, "    Assist mode distance sensors: %u",
-                  (unsigned) this->mode_distance_sensors_.size());
+    ESP_LOGCONFIG(TAG, "    Assist mode sensors: %u distance, %u energy, current mode %s",
+                  (unsigned) this->mode_distance_sensors_.size(),
+                  (unsigned) this->mode_energy_sensors_.size(),
+                  this->assist_mode_text_sensor_ != nullptr ? "yes" : "no");
     for (auto &entry : this->mode_distance_sensors_)
-      ESP_LOGCONFIG(TAG, "      mode '%s'", entry.first.c_str());
-    ESP_LOGCONFIG(TAG, "    Battery/drive unit values: hours %s, capacity %s, health %s, cycles %s",
-                  this->operating_hours_sensor_ ? "yes" : "no",
-                  this->battery_capacity_sensor_ ? "yes" : "no",
-                  this->battery_health_sensor_ ? "yes" : "no",
-                  this->charge_cycles_sensor_ ? "yes" : "no");
+      ESP_LOGCONFIG(TAG, "      distance: mode '%s'", entry.first.c_str());
+    for (auto &entry : this->mode_energy_sensors_)
+      ESP_LOGCONFIG(TAG, "      energy: mode '%s'", entry.first.c_str());
+    for (uint8_t i = 0; i < EXTRA_COUNT; i++) {
+      if (this->extra_sensors_[i] == nullptr) continue;
+      ESP_LOGCONFIG(TAG, "    0x%04x %s%s", EXTRA_DEFS[i].id, EXTRA_DEFS[i].name,
+                    (g_extras.unavailable_mask & (1u << i)) ? " - refused by the bike" : "");
+    }
     ESP_LOGCONFIG(TAG, "    Notifications received: %u", (unsigned) g_energy_rx_notifies);
   } else {
     ESP_LOGCONFIG(TAG, "  Phone-style reads: no sensors configured that need them");

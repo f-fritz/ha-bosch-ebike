@@ -5,6 +5,7 @@
 #include "esphome/core/component.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/sensor/sensor.h"
+#include "esphome/components/text_sensor/text_sensor.h"
 #include "livedata_decoder.h"
 #include <string>
 #include <utility>
@@ -18,6 +19,23 @@ extern const uint8_t LDI_SERVICE_UUID128[16];
 extern const uint8_t LDI_LIVE_DATA_CHR_UUID128[16];
 static constexpr uint16_t LDI_APPEARANCE_CYCLING = 0x0480;
 
+// Values from the phone-style read cycle that map to one data ID each; the
+// IDs and scales are in EXTRA_DEFS in bosch_ebike_ldi.cpp.
+enum ExtraValue : uint8_t {
+  EXTRA_OPERATING_HOURS,         // 0x1819
+  EXTRA_CAPACITY,                // 0x00b4
+  EXTRA_HEALTH,                  // 0x00d8
+  EXTRA_CHARGE_CYCLES,           // 0x0096
+  EXTRA_CYCLES_ON_BIKE,          // 0x00b0
+  EXTRA_CYCLES_OFF_BIKE,         // 0x00b1
+  EXTRA_REMAINING_ENERGY,        // 0x0092
+  EXTRA_REMAINING_ENERGY_RIDER,  // 0x0091
+  EXTRA_PACK_VOLTAGE,            // 0x008c
+  EXTRA_THERMAL_PROTECTION,      // 0x009d
+  EXTRA_ASSIST_MODE,             // 0x1809 (published via the text sensor)
+  EXTRA_COUNT,
+};
+
 class BoschEbikeLdi : public Component {
  public:
   void setup() override;
@@ -26,6 +44,7 @@ class BoschEbikeLdi : public Component {
   float get_setup_priority() const override;
 
   void set_device_name(const std::string &name) { this->device_name_ = name; }
+  void set_energy_read_interval(uint32_t ms) { this->energy_read_interval_ms_ = ms; }
 
   // ---- Sensor wiring (set from sensor.py / binary_sensor.py codegen) ----
   void set_speed_sensor(sensor::Sensor *s)              { speed_sensor_ = s; }
@@ -36,10 +55,26 @@ class BoschEbikeLdi : public Component {
   void set_odometer_sensor(sensor::Sensor *s)           { odometer_sensor_ = s; }
   void set_energy_delivered_sensor(sensor::Sensor *s)   { energy_delivered_sensor_ = s; }
   // Battery / drive unit values from the same phone-style read cycle.
-  void set_operating_hours_sensor(sensor::Sensor *s)    { operating_hours_sensor_ = s; }
-  void set_battery_capacity_sensor(sensor::Sensor *s)   { battery_capacity_sensor_ = s; }
-  void set_battery_health_sensor(sensor::Sensor *s)     { battery_health_sensor_ = s; }
-  void set_charge_cycles_sensor(sensor::Sensor *s)      { charge_cycles_sensor_ = s; }
+  void set_operating_hours_sensor(sensor::Sensor *s)    { extra_sensors_[EXTRA_OPERATING_HOURS] = s; }
+  void set_battery_capacity_sensor(sensor::Sensor *s)   { extra_sensors_[EXTRA_CAPACITY] = s; }
+  void set_battery_health_sensor(sensor::Sensor *s)     { extra_sensors_[EXTRA_HEALTH] = s; }
+  void set_charge_cycles_sensor(sensor::Sensor *s)      { extra_sensors_[EXTRA_CHARGE_CYCLES] = s; }
+  void set_charge_cycles_on_bike_sensor(sensor::Sensor *s)  { extra_sensors_[EXTRA_CYCLES_ON_BIKE] = s; }
+  void set_charge_cycles_off_bike_sensor(sensor::Sensor *s) { extra_sensors_[EXTRA_CYCLES_OFF_BIKE] = s; }
+  void set_remaining_energy_sensor(sensor::Sensor *s)   { extra_sensors_[EXTRA_REMAINING_ENERGY] = s; }
+  void set_remaining_energy_for_rider_sensor(sensor::Sensor *s) {
+    extra_sensors_[EXTRA_REMAINING_ENERGY_RIDER] = s;
+  }
+  void set_pack_voltage_sensor(sensor::Sensor *s)       { extra_sensors_[EXTRA_PACK_VOLTAGE] = s; }
+  void set_thermal_protection_time_sensor(sensor::Sensor *s) {
+    extra_sensors_[EXTRA_THERMAL_PROTECTION] = s;
+  }
+  // Current assist mode name (text_sensor.py).
+  void set_assist_mode_text_sensor(text_sensor::TextSensor *s) { assist_mode_text_sensor_ = s; }
+  // Motor energy in one assist mode (0x108c field 2, probably Wh).
+  void add_assist_mode_energy_sensor(const std::string &mode, sensor::Sensor *s) {
+    mode_energy_sensors_.emplace_back(mode, s);
+  }
   // Distance ridden in one assist mode; `mode` is the display name (e.g.
   // "ECO+", "OFF") or the internal mode ID (e.g. "A100ECOP37").
   void add_assist_mode_distance_sensor(const std::string &mode, sensor::Sensor *s) {
@@ -81,6 +116,7 @@ class BoschEbikeLdi : public Component {
 
  protected:
   std::string device_name_{"HA eBike Bridge"};
+  uint32_t energy_read_interval_ms_{60 * 1000};
 
   // Connection state plumbing
   bool pending_connected_state_{false};
@@ -102,10 +138,9 @@ class BoschEbikeLdi : public Component {
   sensor::Sensor *odometer_sensor_{nullptr};
   sensor::Sensor *energy_delivered_sensor_{nullptr};
   std::vector<std::pair<std::string, sensor::Sensor *>> mode_distance_sensors_;
-  sensor::Sensor *operating_hours_sensor_{nullptr};
-  sensor::Sensor *battery_capacity_sensor_{nullptr};
-  sensor::Sensor *battery_health_sensor_{nullptr};
-  sensor::Sensor *charge_cycles_sensor_{nullptr};
+  std::vector<std::pair<std::string, sensor::Sensor *>> mode_energy_sensors_;
+  sensor::Sensor *extra_sensors_[EXTRA_COUNT]{};
+  text_sensor::TextSensor *assist_mode_text_sensor_{nullptr};
 
   binary_sensor::BinarySensor *connected_sensor_{nullptr};
   binary_sensor::BinarySensor *light_sensor_{nullptr};
@@ -120,7 +155,9 @@ class BoschEbikeLdi : public Component {
   void energy_loop_();
   void publish_mode_distances_();
   void publish_extra_values_();
-  uint8_t extra_read_mask_() const;
+  uint16_t extra_read_mask_() const;
+  bool wants_modes_() const;
+  bool wants_phone_style_reads_() const;
 };
 
 }  // namespace bosch_ebike_ldi
