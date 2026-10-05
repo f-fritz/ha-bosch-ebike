@@ -1683,50 +1683,60 @@ void BoschEbikeLdi::publish_extra_values_() {
 }
 
 void BoschEbikeLdi::publish_decoded_() {
-  // Convert raw scales into HA-friendly units. Each sensor publishes
-  // unconditionally (ESPHome itself dedupes on equal values).
-  if (this->latest_.speed_present && this->speed_sensor_) {
-    this->speed_sensor_->publish_state(this->latest_.speed_raw / 100.0f);
+  // Convert raw scales into HA-friendly units. Only fields that changed since
+  // the last publish are sent: the bike notifies ~2x per second and most
+  // fields repeat, while ESPHome does not dedupe - every publish_state() is
+  // its own MQTT message / API frame. published_ is cleared on disconnect, so
+  // everything is sent again after a reconnect.
+  const LiveData &n = this->latest_;
+  const LiveData &p = this->published_;
+  auto changed = [](bool present, bool was_present, auto now, auto before) {
+    return present && (!was_present || now != before);
+  };
+  if (this->speed_sensor_ && changed(n.speed_present, p.speed_present, n.speed_raw, p.speed_raw)) {
+    this->speed_sensor_->publish_state(n.speed_raw / 100.0f);
   }
-  if (this->latest_.cadence_present && this->cadence_sensor_) {
-    this->cadence_sensor_->publish_state(this->latest_.cadence);
+  if (this->cadence_sensor_ && changed(n.cadence_present, p.cadence_present, n.cadence, p.cadence)) {
+    this->cadence_sensor_->publish_state(n.cadence);
   }
-  if (this->latest_.rider_power_present && this->rider_power_sensor_) {
-    this->rider_power_sensor_->publish_state(this->latest_.rider_power);
+  if (this->rider_power_sensor_ && changed(n.rider_power_present, p.rider_power_present, n.rider_power, p.rider_power)) {
+    this->rider_power_sensor_->publish_state(n.rider_power);
   }
-  if (this->latest_.ambient_brightness_present && this->ambient_brightness_sensor_) {
-    this->ambient_brightness_sensor_->publish_state(this->latest_.ambient_brightness_raw / 1000.0f);
+  if (this->ambient_brightness_sensor_ && changed(n.ambient_brightness_present, p.ambient_brightness_present, n.ambient_brightness_raw, p.ambient_brightness_raw)) {
+    this->ambient_brightness_sensor_->publish_state(n.ambient_brightness_raw / 1000.0f);
   }
-  if (this->latest_.battery_soc_present && this->battery_soc_sensor_) {
-    this->battery_soc_sensor_->publish_state(this->latest_.battery_soc);
+  if (this->battery_soc_sensor_ && changed(n.battery_soc_present, p.battery_soc_present, n.battery_soc, p.battery_soc)) {
+    this->battery_soc_sensor_->publish_state(n.battery_soc);
   }
-  if (this->latest_.odometer_present && this->odometer_sensor_) {
+  if (this->odometer_sensor_ && changed(n.odometer_present, p.odometer_present, n.odometer, p.odometer)) {
     // publish in km (one decimal will be obvious in HA)
-    this->odometer_sensor_->publish_state(this->latest_.odometer / 1000.0f);
+    this->odometer_sensor_->publish_state(n.odometer / 1000.0f);
   }
 
-  if (this->latest_.bike_light_present && this->light_sensor_) {
+  if (this->light_sensor_ && changed(n.bike_light_present, p.bike_light_present, n.bike_light, p.bike_light)) {
     // 1 = OFF, 2 = ON, 0 = INVALID -> treat invalid as off
-    this->light_sensor_->publish_state(this->latest_.bike_light == 2);
+    this->light_sensor_->publish_state(n.bike_light == 2);
   }
-  if (this->latest_.system_locked_present && this->system_locked_sensor_) {
+  if (this->system_locked_sensor_ && changed(n.system_locked_present, p.system_locked_present, n.system_locked, p.system_locked)) {
     // HA device_class=lock: ON=unlocked, OFF=locked. We invert here so
     // the user sees "Abgeschlossen" when the bike is actually locked.
-    this->system_locked_sensor_->publish_state(!this->latest_.system_locked);
+    this->system_locked_sensor_->publish_state(!n.system_locked);
   }
-  if (this->latest_.charger_connected_present && this->charger_connected_sensor_) {
-    this->charger_connected_sensor_->publish_state(this->latest_.charger_connected);
+  if (this->charger_connected_sensor_ && changed(n.charger_connected_present, p.charger_connected_present, n.charger_connected, p.charger_connected)) {
+    this->charger_connected_sensor_->publish_state(n.charger_connected);
   }
-  if (this->latest_.light_reserve_present && this->light_reserve_sensor_) {
-    this->light_reserve_sensor_->publish_state(this->latest_.light_reserve);
+  if (this->light_reserve_sensor_ && changed(n.light_reserve_present, p.light_reserve_present, n.light_reserve, p.light_reserve)) {
+    this->light_reserve_sensor_->publish_state(n.light_reserve);
   }
-  if (this->latest_.diagnosis_active_present && this->diagnosis_active_sensor_) {
-    this->diagnosis_active_sensor_->publish_state(this->latest_.diagnosis_active);
+  if (this->diagnosis_active_sensor_ && changed(n.diagnosis_active_present, p.diagnosis_active_present, n.diagnosis_active, p.diagnosis_active)) {
+    this->diagnosis_active_sensor_->publish_state(n.diagnosis_active);
   }
-  if (this->latest_.bike_not_driving_present && this->bike_in_motion_sensor_) {
+  if (this->bike_in_motion_sensor_ && changed(n.bike_not_driving_present, p.bike_not_driving_present, n.bike_not_driving, p.bike_not_driving)) {
     // Spec field is "bike_not_driving" – we expose the inverse, "in motion"
-    this->bike_in_motion_sensor_->publish_state(!this->latest_.bike_not_driving);
+    this->bike_in_motion_sensor_->publish_state(!n.bike_not_driving);
   }
+
+  this->published_ = n;
 }
 
 void BoschEbikeLdi::dump_config() {
@@ -1774,6 +1784,7 @@ void BoschEbikeLdi::on_connect_state_change(bool connected) {
   if (!connected) {
     // Reset "present" flags so stale values don't get re-published on reconnect.
     this->latest_ = LiveData{};
+    this->published_ = LiveData{};
   }
 }
 

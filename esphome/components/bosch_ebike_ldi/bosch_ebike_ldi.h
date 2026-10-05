@@ -132,6 +132,7 @@ class BoschEbikeLdi : public Component {
 
   // Last decoded values (held across notifications since fields may be sparse)
   LiveData latest_;
+  LiveData published_;  // what was last published, to skip repeats
   bool data_dirty_{false};
   uint32_t energy_delivered_wh_{0};
   bool energy_dirty_{false};
