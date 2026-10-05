@@ -72,9 +72,16 @@ disconnected after all.
 
 Timing: the first read happens about 12 s after the bike connects. Until a
 read has succeeded on that connection, failures are retried every 10 s (at
-most 5 times); after that the value is read once a minute. The interval can
-be changed with `energy_read_interval:` (minimum 30 s) in the
-`bosch_ebike_ldi:` block, e.g. `energy_read_interval: 5min`.
+most 5 times); after that the value is read once a minute. All of these can
+be changed in the `bosch_ebike_ldi:` block:
+
+```yaml
+bosch_ebike_ldi:
+  energy_first_delay: 12s      # first read after the bike connects (min 5s)
+  energy_retry_interval: 10s   # retry interval until the first success (min 10s)
+  energy_retry_count: 5        # max fast retries (0-255)
+  energy_read_interval: 60s    # regular interval afterwards (min 30s)
+```
 
 The config dump in the log (printed whenever a log viewer attaches) shows the
 result of the last attempt, for example

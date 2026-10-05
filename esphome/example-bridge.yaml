@@ -256,6 +256,9 @@ sensor:
             }
     odometer:
       name: "eBike Odometer (Live)"
+    # Diagnostic: seconds since the bike last sent live data (every 10 s).
+    live_data_age:
+      name: "eBike Live Data Age"
     # Experimental: lifetime energy delivered by the battery. Read every
     # `energy_read_interval` (default 60s) while the bike is connected; each
     # read pauses the live data for ~5 s (see ENERGY.md).

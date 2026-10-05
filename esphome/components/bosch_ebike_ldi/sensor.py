@@ -9,6 +9,7 @@ from esphome.const import (
     DEVICE_CLASS_ILLUMINANCE,
     DEVICE_CLASS_POWER,
     DEVICE_CLASS_SPEED,
+    ENTITY_CATEGORY_DIAGNOSTIC,
     STATE_CLASS_MEASUREMENT,
     STATE_CLASS_TOTAL_INCREASING,
     UNIT_KILOMETER,
@@ -29,6 +30,7 @@ CONF_AMBIENT_BRIGHTNESS = "ambient_brightness"
 CONF_BATTERY_SOC = "battery_soc"
 CONF_ODOMETER = "odometer"
 CONF_ENERGY_DELIVERED = "energy_delivered"
+CONF_LIVE_DATA_AGE = "live_data_age"
 CONF_ASSIST_MODE_DISTANCES = "assist_mode_distances"
 CONF_DRIVE_UNIT_OPERATING_HOURS = "drive_unit_operating_hours"
 CONF_BATTERY_CAPACITY = "battery_capacity"
@@ -85,6 +87,17 @@ CONFIG_SCHEMA = cv.Schema(
             device_class=DEVICE_CLASS_DISTANCE,
             state_class=STATE_CLASS_TOTAL_INCREASING,
             icon="mdi:counter",
+        ),
+        # Diagnostic: seconds since the bike last sent live data (published
+        # every 10 s). Stays low while data flows; climbs when it stalls even
+        # though "Connected" is still on.
+        cv.Optional(CONF_LIVE_DATA_AGE): sensor.sensor_schema(
+            unit_of_measurement="s",
+            accuracy_decimals=0,
+            device_class="duration",
+            state_class=STATE_CLASS_MEASUREMENT,
+            entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+            icon="mdi:timer-sand",
         ),
         # Lifetime energy the battery has delivered. Not part of the LDI spec;
         # read from Bosch's proprietary 0x0010 service over a short,
@@ -197,6 +210,7 @@ _SETTERS = {
     CONF_BATTERY_SOC: "set_battery_soc_sensor",
     CONF_ODOMETER: "set_odometer_sensor",
     CONF_ENERGY_DELIVERED: "set_energy_delivered_sensor",
+    CONF_LIVE_DATA_AGE: "set_live_data_age_sensor",
     CONF_DRIVE_UNIT_OPERATING_HOURS: "set_operating_hours_sensor",
     CONF_BATTERY_CAPACITY: "set_battery_capacity_sensor",
     CONF_BATTERY_HEALTH: "set_battery_health_sensor",

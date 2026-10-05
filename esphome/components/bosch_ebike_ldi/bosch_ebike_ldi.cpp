@@ -102,12 +102,12 @@ static const ExtraDef EXTRA_DEFS[EXTRA_COUNT] = {
 static constexpr uint32_t LEGACY_HANDSHAKE_FALLBACK_MS = 2000;
 // First read this long after the bike connected to the bridge (LDI setup and
 // the one-time GATT scan are done by then). Until a read has succeeded on
-// this connection, failed reads are retried every ENERGY_RETRY_MS (at most
-// ENERGY_FAST_RETRIES times); after that every g_energy_read_interval_ms
-// (`energy_read_interval:` in the YAML, default 60 s).
-static constexpr uint32_t ENERGY_FIRST_DELAY_MS = 12000;
-static constexpr uint32_t ENERGY_RETRY_MS = 10000;
-static constexpr uint8_t ENERGY_FAST_RETRIES = 5;
+// this connection, failed reads are retried every g_energy_retry_interval_ms
+// (at most g_energy_retry_count times); after that every
+// g_energy_read_interval_ms. Set from the YAML in setup() (energy_* options).
+static uint32_t g_energy_first_delay_ms = 12000;
+static uint32_t g_energy_retry_interval_ms = 10000;
+static uint8_t g_energy_retry_count = 5;
 static uint32_t g_energy_read_interval_ms = 60 * 1000;
 static constexpr int32_t ENERGY_CONNECT_TIMEOUT_MS = 8000;
 // Hard limit for one connect/read/disconnect session.
@@ -1292,8 +1292,8 @@ static void energy_finish_cycle(bool ok) {
     g_energy_failed_reads++;
   }
   bool fast_retry = !ok && !g_energy_read_ok_since_connect &&
-                    g_energy_failed_reads <= ENERGY_FAST_RETRIES;
-  g_energy_next_ms = now + (fast_retry ? ENERGY_RETRY_MS : g_energy_read_interval_ms);
+                    g_energy_failed_reads <= g_energy_retry_count;
+  g_energy_next_ms = now + (fast_retry ? g_energy_retry_interval_ms : g_energy_read_interval_ms);
   ESP_LOGI(TAG, "Energy: read %s, next attempt in %u s - resuming LDI advertising",
            ok ? "succeeded" : "failed", (unsigned) ((g_energy_next_ms - now) / 1000));
   g_ldi_paused_for_energy = false;
@@ -1379,6 +1379,9 @@ static int energy_gap_event(struct ble_gap_event *event, void *arg) {
 void BoschEbikeLdi::setup() {
   g_instance = this;
   g_device_name_cache = this->device_name_;
+  g_energy_first_delay_ms = this->energy_first_delay_ms_;
+  g_energy_retry_interval_ms = this->energy_retry_interval_ms_;
+  g_energy_retry_count = this->energy_retry_count_;
   g_energy_read_interval_ms = this->energy_read_interval_ms_;
 
   ESP_LOGI(TAG, "Initializing Bosch eBike LDI bridge (v0.1)");
@@ -1420,7 +1423,7 @@ void BoschEbikeLdi::loop() {
       ESP_LOGI(TAG, "Connection state -> %s", s ? "connected" : "disconnected");
       // Bike just switched on: read the lifetime energy shortly after.
       if (s) {
-        g_energy_next_ms = millis() + ENERGY_FIRST_DELAY_MS;
+        g_energy_next_ms = millis() + g_energy_first_delay_ms;
         g_energy_failed_reads = 0;
         g_energy_read_ok_since_connect = false;
       }
@@ -1429,6 +1432,13 @@ void BoschEbikeLdi::loop() {
   if (this->data_dirty_) {
     this->data_dirty_ = false;
     this->publish_decoded_();
+  }
+  // Diagnostic: seconds since the last live data from the bike, every 10 s.
+  // Shows stalls that "Connected" does not (NAN until the first data).
+  if (this->live_data_age_sensor_ != nullptr && millis() - this->last_age_publish_ms_ >= 10000) {
+    this->last_age_publish_ms_ = millis();
+    uint32_t last = this->last_live_data_ms_;
+    this->live_data_age_sensor_->publish_state(last == 0 ? NAN : (millis() - last) / 1000.0f);
   }
   if (this->energy_dirty_) {
     this->energy_dirty_ = false;
@@ -1728,7 +1738,10 @@ void BoschEbikeLdi::dump_config() {
   ESP_LOGCONFIG(TAG, "  Status: v0.6 – advertising watchdog (issue #59)");
   if (this->wants_phone_style_reads_()) {
     ESP_LOGCONFIG(TAG, "  Phone-style reads (energy, assist modes): %s", g_energy_status);
-    ESP_LOGCONFIG(TAG, "    Read interval: %u s", (unsigned) (g_energy_read_interval_ms / 1000));
+    ESP_LOGCONFIG(TAG, "    First read: %u s after connect, retries: %u x every %u s, then every %u s",
+                  (unsigned) (g_energy_first_delay_ms / 1000), (unsigned) g_energy_retry_count,
+                  (unsigned) (g_energy_retry_interval_ms / 1000),
+                  (unsigned) (g_energy_read_interval_ms / 1000));
     ESP_LOGCONFIG(TAG, "    Energy sensor: %s, last value: %u Wh",
                   this->energy_delivered_sensor_ != nullptr ? "yes" : "no",
                   (unsigned) this->energy_delivered_wh_);
@@ -1770,6 +1783,7 @@ void BoschEbikeLdi::on_live_data_notify(const uint8_t *data, size_t len) {
     ESP_LOGW(TAG, "Protobuf decode failed (len=%u)", (unsigned) len);
     return;
   }
+  this->last_live_data_ms_ = millis();
 
   // Merge into latest_: only overwrite fields that were actually present
   // in this notification (per Spec §2.2.4.3).

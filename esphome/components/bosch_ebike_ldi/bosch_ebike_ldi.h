@@ -45,6 +45,9 @@ class BoschEbikeLdi : public Component {
 
   void set_device_name(const std::string &name) { this->device_name_ = name; }
   void set_energy_read_interval(uint32_t ms) { this->energy_read_interval_ms_ = ms; }
+  void set_energy_first_delay(uint32_t ms) { this->energy_first_delay_ms_ = ms; }
+  void set_energy_retry_interval(uint32_t ms) { this->energy_retry_interval_ms_ = ms; }
+  void set_energy_retry_count(uint8_t n) { this->energy_retry_count_ = n; }
 
   // ---- Sensor wiring (set from sensor.py / binary_sensor.py codegen) ----
   void set_speed_sensor(sensor::Sensor *s)              { speed_sensor_ = s; }
@@ -54,6 +57,7 @@ class BoschEbikeLdi : public Component {
   void set_battery_soc_sensor(sensor::Sensor *s)        { battery_soc_sensor_ = s; }
   void set_odometer_sensor(sensor::Sensor *s)           { odometer_sensor_ = s; }
   void set_energy_delivered_sensor(sensor::Sensor *s)   { energy_delivered_sensor_ = s; }
+  void set_live_data_age_sensor(sensor::Sensor *s)      { live_data_age_sensor_ = s; }
   // Battery / drive unit values from the same phone-style read cycle.
   void set_operating_hours_sensor(sensor::Sensor *s)    { extra_sensors_[EXTRA_OPERATING_HOURS] = s; }
   void set_battery_capacity_sensor(sensor::Sensor *s)   { extra_sensors_[EXTRA_CAPACITY] = s; }
@@ -117,6 +121,9 @@ class BoschEbikeLdi : public Component {
  protected:
   std::string device_name_{"HA eBike Bridge"};
   uint32_t energy_read_interval_ms_{60 * 1000};
+  uint32_t energy_first_delay_ms_{12000};
+  uint32_t energy_retry_interval_ms_{10000};
+  uint8_t energy_retry_count_{5};
 
   // Connection state plumbing
   bool pending_connected_state_{false};
@@ -128,6 +135,10 @@ class BoschEbikeLdi : public Component {
   bool data_dirty_{false};
   uint32_t energy_delivered_wh_{0};
   bool energy_dirty_{false};
+  // millis() of the last decoded live-data notification (0 = none yet).
+  // Written from the NimBLE host task, read in loop().
+  volatile uint32_t last_live_data_ms_{0};
+  uint32_t last_age_publish_ms_{0};
 
   // Sensors
   sensor::Sensor *speed_sensor_{nullptr};
@@ -137,6 +148,7 @@ class BoschEbikeLdi : public Component {
   sensor::Sensor *battery_soc_sensor_{nullptr};
   sensor::Sensor *odometer_sensor_{nullptr};
   sensor::Sensor *energy_delivered_sensor_{nullptr};
+  sensor::Sensor *live_data_age_sensor_{nullptr};
   std::vector<std::pair<std::string, sensor::Sensor *>> mode_distance_sensors_;
   std::vector<std::pair<std::string, sensor::Sensor *>> mode_energy_sensors_;
   sensor::Sensor *extra_sensors_[EXTRA_COUNT]{};

@@ -29,6 +29,9 @@ BoschEbikeLdi = bosch_ebike_ldi_ns.class_("BoschEbikeLdi", cg.Component)
 
 CONF_DEVICE_NAME = "device_name"
 CONF_ENERGY_READ_INTERVAL = "energy_read_interval"
+CONF_ENERGY_FIRST_DELAY = "energy_first_delay"
+CONF_ENERGY_RETRY_INTERVAL = "energy_retry_interval"
+CONF_ENERGY_RETRY_COUNT = "energy_retry_count"
 
 CONFIG_SCHEMA = cv.Schema(
     {
@@ -41,6 +44,18 @@ CONFIG_SCHEMA = cv.Schema(
             cv.positive_time_period_milliseconds,
             cv.Range(min=core.TimePeriod(seconds=30)),
         ),
+        # First read after the bike connects (LDI setup must be done by then).
+        cv.Optional(CONF_ENERGY_FIRST_DELAY, default="12s"): cv.All(
+            cv.positive_time_period_milliseconds,
+            cv.Range(min=core.TimePeriod(seconds=5)),
+        ),
+        # Until a read has succeeded on this connection, failed reads are
+        # retried this often, at most energy_retry_count times.
+        cv.Optional(CONF_ENERGY_RETRY_INTERVAL, default="10s"): cv.All(
+            cv.positive_time_period_milliseconds,
+            cv.Range(min=core.TimePeriod(seconds=10)),
+        ),
+        cv.Optional(CONF_ENERGY_RETRY_COUNT, default=5): cv.int_range(min=0, max=255),
     }
 ).extend(cv.COMPONENT_SCHEMA)
 
@@ -50,6 +65,9 @@ async def to_code(config):
     await cg.register_component(var, config)
     cg.add(var.set_device_name(config[CONF_DEVICE_NAME]))
     cg.add(var.set_energy_read_interval(config[CONF_ENERGY_READ_INTERVAL]))
+    cg.add(var.set_energy_first_delay(config[CONF_ENERGY_FIRST_DELAY]))
+    cg.add(var.set_energy_retry_interval(config[CONF_ENERGY_RETRY_INTERVAL]))
+    cg.add(var.set_energy_retry_count(config[CONF_ENERGY_RETRY_COUNT]))
 
     # ESP-IDF only - NimBLE is the host stack we depend on
     cg.add_build_flag("-DBOSCH_EBIKE_LDI_NIMBLE")
