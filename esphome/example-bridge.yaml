@@ -3,6 +3,12 @@
 # adjust the device name / friendly name to your liking. Make sure the
 # `components/bosch_ebike_ldi/` folder lives next to this file.
 
+substitutions:
+  # Charge-time estimate (see the `globals:` block below). "false" turns it
+  # off: the charging rate is no longer tracked and the two "Charge Time"
+  # sensors stay "unknown".
+  charge_time_estimate: "true"
+
 esphome:
   name: ebike-bridge
   friendly_name: eBike Bridge
@@ -219,6 +225,7 @@ sensor:
       on_value:
         # Update the charging-rate estimate once per full SoC percent gained.
         - lambda: |-
+            if (!${charge_time_estimate}) return;
             if (!id(charger_conn).state || std::isnan(x)) return;
             if (id(chg_last_soc) < 0) {
               id(chg_last_soc) = x; id(chg_last_ms) = millis();
@@ -317,7 +324,7 @@ sensor:
     accuracy_decimals: 0
     update_interval: 30s
     lambda: |-
-      if (!id(charger_conn).state) return NAN;
+      if (!${charge_time_estimate} || !id(charger_conn).state) return NAN;
       float soc = id(batt_soc).state;
       float rate = id(chg_rate);
       if (rate <= 0 || std::isnan(soc) || soc >= 80.0f) return NAN;
@@ -331,7 +338,7 @@ sensor:
     accuracy_decimals: 0
     update_interval: 30s
     lambda: |-
-      if (!id(charger_conn).state) return NAN;
+      if (!${charge_time_estimate} || !id(charger_conn).state) return NAN;
       float soc = id(batt_soc).state;
       float rate = id(chg_rate);
       if (rate <= 0 || std::isnan(soc) || soc >= 100.0f) return NAN;
@@ -364,6 +371,7 @@ binary_sensor:
         # Reset the estimate on every charger plug/unplug; the first SoC reading
         # while charging re-seeds the reference point.
         - lambda: |-
+            if (!${charge_time_estimate}) return;
             id(chg_rate) = -1;
             id(chg_last_soc) = -1;
             id(chg_last_ms) = millis();
