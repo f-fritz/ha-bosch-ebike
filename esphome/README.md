@@ -73,6 +73,13 @@ ESP itself (no VPN app on the phone needed), and MQTT. See
 MQTT instead of the native API, which changes your entity ids in Home
 Assistant.
 
+### Live dashboard on a tablet
+
+The bridge can also serve a simple full-screen ride dashboard (speed,
+cadence, power, battery, odometer, short history graphs) from its own web
+server, readable by old tablets such as an iPad Air 1 on iOS 12. See
+**[DASHBOARD.md](DASHBOARD.md)**.
+
 ### Prerequisites
 
 - **eBike**: Bosch smart system with control unit firmware **v19 or newer**.
@@ -279,6 +286,13 @@ den der ESP selbst aufbaut (keine VPN-App am Handy nötig), und MQTT. Siehe
 [`example-bridge-mobile.yaml`](example-bridge-mobile.yaml). Achtung: Es nutzt
 MQTT statt der nativen API, wodurch sich deine Entity-IDs in Home Assistant
 ändern.
+
+### Live-Dashboard auf dem Tablet
+
+Die Bridge kann über ihren eigenen Webserver auch ein einfaches
+Vollbild-Dashboard für die Fahrt ausliefern (Geschwindigkeit, Trittfrequenz,
+Leistung, Akku, Kilometerstand, kurze Verlaufsgraphen), das auch alte Tablets
+wie ein iPad Air 1 mit iOS 12 anzeigen. Siehe **[DASHBOARD.md](DASHBOARD.md)**.
 
 ### Voraussetzungen
 

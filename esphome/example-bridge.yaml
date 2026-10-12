@@ -167,11 +167,11 @@ web_server:
 # Pin to a tag (e.g. @v1.10.0) instead of @main if you want reproducible builds.
 external_components:
   - source: github://f-fritz/ha-bosch-ebike@main
-    components: [bosch_ebike_ldi]
+    components: [bosch_ebike_ldi, ebike_dashboard]
     refresh: 1d
 
 # Alternative for offline / air-gapped setups: copy the
-# `esphome/components/bosch_ebike_ldi/` folder from the repo next to this YAML
+# `esphome/components/bosch_ebike_ldi/` (and `ebike_dashboard/`) folder from the repo next to this YAML
 # and replace the block above with:
 #
 # external_components:
@@ -182,6 +182,19 @@ external_components:
 bosch_ebike_ldi:
   id: ebike_bridge
   device_name: "HA eBike Bridge"
+
+# Live ride dashboard at http://<bridge-ip>/dash (speed, cadence, power,
+# battery, odometer + short history graphs). Works on old tablets such as an
+# iPad Air 1 / iOS 12 on the same network. See DASHBOARD.md.
+# Remove this block if you do not want it.
+ebike_dashboard:
+  speed: ebike_speed
+  cadence: ebike_cadence
+  power: ebike_power
+  battery: batt_soc
+  odometer: ebike_odometer
+  connected: ebike_connected
+  history: 5min
 
 # Charge-time estimate: while charging, measure the charging rate (%/min) from
 # the rising SoC and extrapolate the remaining time to 80 % and to 100 %. Two
@@ -213,10 +226,13 @@ sensor:
     bosch_ebike_ldi_id: ebike_bridge
     speed:
       name: "eBike Speed"
+      id: ebike_speed
     cadence:
       name: "eBike Cadence"
+      id: ebike_cadence
     rider_power:
       name: "eBike Rider Power"
+      id: ebike_power
     ambient_brightness:
       name: "eBike Ambient Brightness"
     battery_soc:
@@ -256,6 +272,7 @@ sensor:
             }
     odometer:
       name: "eBike Odometer (Live)"
+      id: ebike_odometer
     # Diagnostic: seconds since the bike last sent live data (every 10 s).
     live_data_age:
       name: "eBike Live Data Age"
@@ -363,6 +380,7 @@ binary_sensor:
     bosch_ebike_ldi_id: ebike_bridge
     connected:
       name: "eBike Connected"
+      id: ebike_connected
     light:
       name: "eBike Light"
     system_locked:
