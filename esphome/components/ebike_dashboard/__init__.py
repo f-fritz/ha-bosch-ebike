@@ -17,7 +17,7 @@ from esphome.components.esp32 import add_idf_sdkconfig_option
 from esphome.components.web_server_base import CONF_WEB_SERVER_BASE_ID
 from esphome.const import CONF_ID, CONF_PATH
 
-CODEOWNERS = ["@Xunil99"]
+CODEOWNERS = ["@f-fritz"]
 # web_server provides the /events stream the page reads from.
 DEPENDENCIES = ["esp32", "web_server"]
 AUTO_LOAD = ["web_server_base", "sensor", "binary_sensor"]
