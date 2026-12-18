@@ -166,12 +166,26 @@ text_sensor:
 
 external_components:
   - source: github://Xunil99/ha-bosch-ebike@main
-    components: [bosch_ebike_ldi]
+    components: [bosch_ebike_ldi, ebike_dashboard]
     refresh: 1d
 
 bosch_ebike_ldi:
   id: ebike_bridge
   device_name: "HA eBike Bridge"
+
+# Live ride dashboard at http://<bridge-ip>/dash (speed, cadence, power, torque,
+# battery, odometer + short history graphs). Works on old tablets such as an
+# iPad Air 1 / iOS 12 joined to the same hotspot. See DASHBOARD.md.
+# Remove this block if you do not want it.
+ebike_dashboard:
+  speed: ebike_speed
+  cadence: ebike_cadence
+  power: ebike_power
+  torque: ebike_torque
+  battery: batt_soc
+  odometer: ebike_odometer
+  connected: ebike_connected
+  history: 5min
 
 # Charge-time estimate: while charging, measure the charging rate (%/min) from
 # the rising SoC and extrapolate the remaining time to 80 % and to 100 %. Two
@@ -203,10 +217,16 @@ sensor:
     bosch_ebike_ldi_id: ebike_bridge
     speed:
       name: "eBike Speed"
+      id: ebike_speed
     cadence:
       name: "eBike Cadence"
+      id: ebike_cadence
     rider_power:
       name: "eBike Rider Power"
+      id: ebike_power
+    rider_torque:
+      name: "eBike Rider Torque"
+      id: ebike_torque
     ambient_brightness:
       name: "eBike Ambient Brightness"
       # This value updates ~2x per second. Throttle it to one (averaged)
@@ -248,6 +268,7 @@ sensor:
             }
     odometer:
       name: "eBike Odometer (Live)"
+      id: ebike_odometer
 
   # Estimated remaining charging time (minutes). NAN -> "unknown" until a
   # reliable rate has built up. 80 % stays in the linear CC region (accurate);
@@ -294,6 +315,7 @@ binary_sensor:
     bosch_ebike_ldi_id: ebike_bridge
     connected:
       name: "eBike Connected"
+      id: ebike_connected
     light:
       name: "eBike Light"
     system_locked:

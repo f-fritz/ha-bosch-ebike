@@ -53,6 +53,7 @@ class BoschEbikeLdi : public Component {
   void set_speed_sensor(sensor::Sensor *s)              { speed_sensor_ = s; }
   void set_cadence_sensor(sensor::Sensor *s)            { cadence_sensor_ = s; }
   void set_rider_power_sensor(sensor::Sensor *s)        { rider_power_sensor_ = s; }
+  void set_rider_torque_sensor(sensor::Sensor *s)       { rider_torque_sensor_ = s; }
   void set_ambient_brightness_sensor(sensor::Sensor *s) { ambient_brightness_sensor_ = s; }
   void set_battery_soc_sensor(sensor::Sensor *s)        { battery_soc_sensor_ = s; }
   void set_odometer_sensor(sensor::Sensor *s)           { odometer_sensor_ = s; }
@@ -145,6 +146,7 @@ class BoschEbikeLdi : public Component {
   sensor::Sensor *speed_sensor_{nullptr};
   sensor::Sensor *cadence_sensor_{nullptr};
   sensor::Sensor *rider_power_sensor_{nullptr};
+  sensor::Sensor *rider_torque_sensor_{nullptr};
   sensor::Sensor *ambient_brightness_sensor_{nullptr};
   sensor::Sensor *battery_soc_sensor_{nullptr};
   sensor::Sensor *odometer_sensor_{nullptr};

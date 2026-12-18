@@ -1702,6 +1702,18 @@ void BoschEbikeLdi::publish_decoded_() {
   if (this->rider_power_sensor_ && changed(n.rider_power_present, p.rider_power_present, n.rider_power, p.rider_power)) {
     this->rider_power_sensor_->publish_state(n.rider_power);
   }
+  // Rider torque at the crank, computed: P = torque * omega, so
+  // torque = rider power / (cadence * 2*pi/60). Below MIN_TORQUE_CADENCE_RPM
+  // the division blows up on rounding noise, so it reads 0 there.
+  static constexpr int32_t MIN_TORQUE_CADENCE_RPM = 10;
+  if (this->rider_torque_sensor_ && n.rider_power_present && n.cadence_present &&
+      (changed(n.rider_power_present, p.rider_power_present, n.rider_power, p.rider_power) ||
+       changed(n.cadence_present, p.cadence_present, n.cadence, p.cadence))) {
+    float torque = n.cadence >= MIN_TORQUE_CADENCE_RPM
+                       ? n.rider_power / (n.cadence * 2.0f * 3.14159265f / 60.0f)
+                       : 0.0f;
+    this->rider_torque_sensor_->publish_state(torque);
+  }
   if (this->ambient_brightness_sensor_ && changed(n.ambient_brightness_present, p.ambient_brightness_present, n.ambient_brightness_raw, p.ambient_brightness_raw)) {
     this->ambient_brightness_sensor_->publish_state(n.ambient_brightness_raw / 1000.0f);
   }

@@ -26,6 +26,7 @@ CONF_BOSCH_EBIKE_LDI_ID = "bosch_ebike_ldi_id"
 CONF_SPEED = "speed"
 CONF_CADENCE = "cadence"
 CONF_RIDER_POWER = "rider_power"
+CONF_RIDER_TORQUE = "rider_torque"
 CONF_AMBIENT_BRIGHTNESS = "ambient_brightness"
 CONF_BATTERY_SOC = "battery_soc"
 CONF_ODOMETER = "odometer"
@@ -68,6 +69,15 @@ CONFIG_SCHEMA = cv.Schema(
             accuracy_decimals=0,
             device_class=DEVICE_CLASS_POWER,
             state_class=STATE_CLASS_MEASUREMENT,
+        ),
+        # Computed on the bridge, not sent by the bike: rider power divided
+        # by crank angular velocity (average over a crank turn). Reads 0
+        # below 10 rpm.
+        cv.Optional(CONF_RIDER_TORQUE): sensor.sensor_schema(
+            unit_of_measurement="Nm",
+            accuracy_decimals=1,
+            state_class=STATE_CLASS_MEASUREMENT,
+            icon="mdi:axis-z-rotate-clockwise",
         ),
         cv.Optional(CONF_AMBIENT_BRIGHTNESS): sensor.sensor_schema(
             unit_of_measurement=UNIT_LUX,
@@ -206,6 +216,7 @@ _SETTERS = {
     CONF_SPEED: "set_speed_sensor",
     CONF_CADENCE: "set_cadence_sensor",
     CONF_RIDER_POWER: "set_rider_power_sensor",
+    CONF_RIDER_TORQUE: "set_rider_torque_sensor",
     CONF_AMBIENT_BRIGHTNESS: "set_ambient_brightness_sensor",
     CONF_BATTERY_SOC: "set_battery_soc_sensor",
     CONF_ODOMETER: "set_odometer_sensor",

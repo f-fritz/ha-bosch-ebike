@@ -24,6 +24,7 @@ class EbikeDashboard : public AsyncWebHandler, public Component {
   void set_speed_sensor(sensor::Sensor *s) { this->speed_ = s; }
   void set_cadence_sensor(sensor::Sensor *s) { this->cadence_ = s; }
   void set_power_sensor(sensor::Sensor *s) { this->power_ = s; }
+  void set_torque_sensor(sensor::Sensor *s) { this->torque_ = s; }
   void set_battery_sensor(sensor::Sensor *s) { this->battery_ = s; }
   void set_odometer_sensor(sensor::Sensor *s) { this->odometer_ = s; }
   void set_connected_sensor(binary_sensor::BinarySensor *s) { this->connected_ = s; }
@@ -48,6 +49,7 @@ class EbikeDashboard : public AsyncWebHandler, public Component {
   sensor::Sensor *speed_{nullptr};
   sensor::Sensor *cadence_{nullptr};
   sensor::Sensor *power_{nullptr};
+  sensor::Sensor *torque_{nullptr};
   sensor::Sensor *battery_{nullptr};
   sensor::Sensor *odometer_{nullptr};
   binary_sensor::BinarySensor *connected_{nullptr};

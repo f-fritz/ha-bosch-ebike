@@ -41,6 +41,8 @@ body{display:-webkit-flex;display:flex;-webkit-flex-direction:column;flex-direct
 .val{font-weight:700;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:10vmin;margin:0.6vmin 0}
 .val small{font-size:0.32em;font-weight:500;color:var(--mute);margin-left:0.25em}
 .big .val{font-size:22vmin}
+.three .val{font-size:8vmin}
+.hide{display:none}
 .g{position:relative;-webkit-flex:1;flex:1;min-height:6vmin}
 .g canvas{position:absolute;left:0;top:0;width:100%;height:100%}
 .foot{-webkit-flex:none;flex:none;height:21vmin}
@@ -56,11 +58,13 @@ body{display:-webkit-flex;display:flex;-webkit-flex-direction:column;flex-direct
 <div class="row main">
  <div class="card big" id="c-speed"><div class="lbl"><span>Speed</span><span id="m-speed" style="text-align:right"></span></div>
   <div class="val"><span id="v-speed">&ndash;</span><small>km/h</small></div><div class="g"><canvas id="g-speed"></canvas></div></div>
- <div class="col">
+ <div class="col" id="col">
   <div class="card" id="c-cadence"><div class="lbl"><span>Cadence</span><span id="m-cadence" style="text-align:right"></span></div>
    <div class="val"><span id="v-cadence">&ndash;</span><small>rpm</small></div><div class="g"><canvas id="g-cadence"></canvas></div></div>
   <div class="card" id="c-power"><div class="lbl"><span>Power</span><span id="m-power" style="text-align:right"></span></div>
    <div class="val"><span id="v-power">&ndash;</span><small>W</small></div><div class="g"><canvas id="g-power"></canvas></div></div>
+  <div class="card hide" id="c-torque"><div class="lbl"><span>Torque</span><span id="m-torque" style="text-align:right"></span></div>
+   <div class="val"><span id="v-torque">&ndash;</span><small>Nm</small></div><div class="g"><canvas id="g-torque"></canvas></div></div>
  </div>
 </div>
 <div class="row foot">
@@ -72,16 +76,19 @@ body{display:-webkit-flex;display:flex;-webkit-flex-direction:column;flex-direct
 <script>
 /*CONFIG*/
 (function(){
-var KEYS=['speed','cadence','power','battery','odometer'];
-var DEC={speed:1,cadence:0,power:0,battery:0,odometer:1};
-// Graph colour and the minimum y-axis top, so idle noise is not blown up.
-var GR={speed:{c:'#3fa9f5',top:30},cadence:{c:'#f5a623',top:100},power:{c:'#e8505b',top:250}};
-var N=CFG.history>0?CFG.history:300;
-var val={},idmap={},hist={speed:[],cadence:[],power:[]};
-var bike=null,live=false,lastMsg=0,lastData=0,es=null,retry=null,odo0=null;
-
 function $(id){return document.getElementById(id);}
 function now(){return new Date().getTime();}
+var KEYS=['speed','cadence','power','torque','battery','odometer'];
+var DEC={speed:1,cadence:0,power:0,torque:0,battery:0,odometer:1};
+// Graph colour and the minimum y-axis top, so idle noise is not blown up.
+var GR={speed:{c:'#3fa9f5',top:30},cadence:{c:'#f5a623',top:100},power:{c:'#e8505b',top:250},torque:{c:'#9b6cf0',top:40}};
+var N=CFG.history>0?CFG.history:300;
+var val={},idmap={},hist={speed:[],cadence:[],power:[]};
+// The torque card only exists when a torque sensor is configured; the
+// right column then holds three cards with slightly smaller numbers.
+if(CFG.torque){hist.torque=[];$('c-torque').className='card';$('col').className+=' three';}
+var bike=null,live=false,lastMsg=0,lastData=0,es=null,retry=null,odo0=null;
+
 
 // Entity ids differ between ESPHome versions ("sensor-x" vs "sensor/Name"),
 // so map them by the name that comes with each entity's first event.

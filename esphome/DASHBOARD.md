@@ -1,8 +1,9 @@
 # Live ride dashboard on a tablet
 
 An optional page served by the bridge itself at `http://<bridge-ip>/dash`:
-large speed, cadence, rider power, battery and odometer readouts, plus short
-history graphs for speed, cadence and power. It is meant for a tablet on the
+large speed, cadence, rider power, rider torque (optional), battery and
+odometer readouts, plus short history graphs for speed, cadence, power and
+torque. It is meant for a tablet on the
 handlebar or next to a trainer, including old devices like an **iPad Air 1 on
 iOS 12**.
 
@@ -38,6 +39,7 @@ loads, and reloading the page clears them.
      speed: ebike_speed          # all sensor entries are optional
      cadence: ebike_cadence
      power: ebike_power
+     torque: ebike_torque        # rider_torque sensor; adds a third card
      battery: batt_soc
      odometer: ebike_odometer
      connected: ebike_connected  # binary sensor, shows "Bike not connected"

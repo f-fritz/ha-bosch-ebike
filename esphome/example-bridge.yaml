@@ -183,7 +183,7 @@ bosch_ebike_ldi:
   id: ebike_bridge
   device_name: "HA eBike Bridge"
 
-# Live ride dashboard at http://<bridge-ip>/dash (speed, cadence, power,
+# Live ride dashboard at http://<bridge-ip>/dash (speed, cadence, power, torque,
 # battery, odometer + short history graphs). Works on old tablets such as an
 # iPad Air 1 / iOS 12 on the same network. See DASHBOARD.md.
 # Remove this block if you do not want it.
@@ -191,6 +191,7 @@ ebike_dashboard:
   speed: ebike_speed
   cadence: ebike_cadence
   power: ebike_power
+  torque: ebike_torque
   battery: batt_soc
   odometer: ebike_odometer
   connected: ebike_connected
@@ -233,6 +234,9 @@ sensor:
     rider_power:
       name: "eBike Rider Power"
       id: ebike_power
+    rider_torque:
+      name: "eBike Rider Torque"
+      id: ebike_torque
     ambient_brightness:
       name: "eBike Ambient Brightness"
     battery_soc:

@@ -29,6 +29,7 @@ CONF_HISTORY = "history"
 CONF_SPEED = "speed"
 CONF_CADENCE = "cadence"
 CONF_POWER = "power"
+CONF_TORQUE = "torque"
 CONF_BATTERY = "battery"
 CONF_ODOMETER = "odometer"
 CONF_CONNECTED = "connected"
@@ -38,6 +39,7 @@ _SENSORS = {
     CONF_SPEED: "set_speed_sensor",
     CONF_CADENCE: "set_cadence_sensor",
     CONF_POWER: "set_power_sensor",
+    CONF_TORQUE: "set_torque_sensor",
     CONF_BATTERY: "set_battery_sensor",
     CONF_ODOMETER: "set_odometer_sensor",
 }
@@ -65,6 +67,7 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_SPEED): cv.use_id(sensor.Sensor),
         cv.Optional(CONF_CADENCE): cv.use_id(sensor.Sensor),
         cv.Optional(CONF_POWER): cv.use_id(sensor.Sensor),
+        cv.Optional(CONF_TORQUE): cv.use_id(sensor.Sensor),
         cv.Optional(CONF_BATTERY): cv.use_id(sensor.Sensor),
         cv.Optional(CONF_ODOMETER): cv.use_id(sensor.Sensor),
         cv.Optional(CONF_CONNECTED): cv.use_id(binary_sensor.BinarySensor),

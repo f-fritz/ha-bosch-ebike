@@ -154,6 +154,7 @@ void EbikeDashboard::send_page_(AsyncWebServerRequest *request) {
   append_entity(cfg, "speed", this->speed_);
   append_entity(cfg, "cadence", this->cadence_);
   append_entity(cfg, "power", this->power_);
+  append_entity(cfg, "torque", this->torque_);
   append_entity(cfg, "battery", this->battery_);
   append_entity(cfg, "odometer", this->odometer_);
   append_entity(cfg, "connected", this->connected_);
