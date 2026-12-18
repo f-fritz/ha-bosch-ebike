@@ -32,7 +32,7 @@ loads, and reloading the page clears them.
 
    ```yaml
    external_components:
-     - source: github://Xunil99/ha-bosch-ebike@main
+     - source: github://f-fritz/ha-bosch-ebike@main
        components: [bosch_ebike_ldi, ebike_dashboard]
 
    ebike_dashboard:

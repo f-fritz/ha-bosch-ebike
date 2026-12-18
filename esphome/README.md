@@ -40,6 +40,7 @@ The page is bilingual (DE/EN) and walks through the full flow including the Flow
 | `sensor.ebike_ambient_brightness` | numeric | lx |
 | `sensor.ebike_battery_soc_live` | numeric | % |
 | `sensor.ebike_odometer_live` | numeric | km |
+| `sensor.ebike_live_data_age` ³ | numeric | s |
 | `sensor.ebike_energy_delivered` ¹ | numeric | kWh |
 | `sensor.ebike_distance_<mode>` ¹ | numeric | km |
 | `sensor.ebike_drive_unit_operating_hours` ¹ | numeric | h |
@@ -64,6 +65,8 @@ The page is bilingual (DE/EN) and walks through the full flow including the Flow
 
 ² Optional (`rider_torque:`). Not sent by the bike: the bridge computes it from rider power and cadence (torque = power ÷ (cadence × 2π/60)), so it is your average torque at the crank over a pedal turn. Below 10 rpm it reads 0, since the division is too noisy there.
 
+³ Optional (`live_data_age:`). Diagnostic: seconds since the bike last sent live data, updated every 10 s. Shows stalls that `ebike_connected` does not.
+
 > **Note on `system_locked`:** This is the LDI's official `system_locked` flag (field 21 in the Bosch protobuf), **not** the consumer "eBike Lock" anti-theft feature. In practice it stays *unlocked* during normal operation and charging - the eBike Lock engages when the bike is switched off, which is exactly when the bridge has no BLE connection and cannot read it. So this sensor is not suitable for "is my bike locked?" and will normally show unlocked. (Because of the `lock` device class, ON = unlocked in Home Assistant.)
 
 ### Taking the bridge on a ride (MQTT + WireGuard)
@@ -79,7 +82,7 @@ Assistant.
 ### Live dashboard on a tablet
 
 The bridge can also serve a simple full-screen ride dashboard (speed,
-cadence, power, battery, odometer, short history graphs) from its own web
+cadence, power, torque, battery, odometer, short history graphs) from its own web
 server, readable by old tablets such as an iPad Air 1 on iOS 12. See
 **[DASHBOARD.md](DASHBOARD.md)**.
 
@@ -119,7 +122,7 @@ repository** on every compile via:
 
 ```yaml
 external_components:
-  - source: github://Xunil99/ha-bosch-ebike@main
+  - source: github://f-fritz/ha-bosch-ebike@main
     components: [bosch_ebike_ldi]
     refresh: 1d
 ```
@@ -257,6 +260,7 @@ included).
 | `sensor.ebike_ambient_brightness` | Zahl | lx |
 | `sensor.ebike_battery_soc_live` | Zahl | % |
 | `sensor.ebike_odometer_live` | Zahl | km |
+| `sensor.ebike_live_data_age` ³ | Zahl | s |
 | `sensor.ebike_energy_delivered` ¹ | Zahl | kWh |
 | `sensor.ebike_distance_<mode>` ¹ | Zahl | km |
 | `sensor.ebike_drive_unit_operating_hours` ¹ | Zahl | h |
@@ -281,6 +285,8 @@ included).
 
 ² Optional (`rider_torque:`). Wird nicht vom Rad gesendet: Die Bridge berechnet es aus Fahrerleistung und Trittfrequenz (Drehmoment = Leistung ÷ (Trittfrequenz × 2π/60)), es ist also dein durchschnittliches Drehmoment an der Kurbel über eine Pedalumdrehung. Unter 10 rpm zeigt es 0, weil die Division dort zu stark rauscht.
 
+³ Optional (`live_data_age:`). Diagnose: Sekunden seit den letzten Live-Daten vom Rad, alle 10 s aktualisiert. Zeigt Aussetzer, die `ebike_connected` nicht zeigt.
+
 > **Hinweis zu `system_locked`:** Das ist der offizielle LDI-Flag `system_locked` (Feld 21 im Bosch-Protobuf), **nicht** die Verbraucher-Funktion „eBike Lock" (Diebstahlsperre). In der Praxis bleibt er im Normalbetrieb und beim Laden auf *aufgeschlossen* - die eBike-Lock-Sperre greift beim Ausschalten des Rades, also genau dann, wenn die Bridge keine BLE-Verbindung hat und nichts lesen kann. Dieser Sensor eignet sich daher **nicht** für „Ist mein Rad abgeschlossen?" und zeigt normalerweise „aufgeschlossen". (Wegen der `lock`-Geräteklasse bedeutet in Home Assistant AN = aufgeschlossen.)
 
 ### Bridge mit auf die Fahrt nehmen (MQTT + WireGuard)
@@ -297,7 +303,7 @@ MQTT statt der nativen API, wodurch sich deine Entity-IDs in Home Assistant
 
 Die Bridge kann über ihren eigenen Webserver auch ein einfaches
 Vollbild-Dashboard für die Fahrt ausliefern (Geschwindigkeit, Trittfrequenz,
-Leistung, Akku, Kilometerstand, kurze Verlaufsgraphen), das auch alte Tablets
+Leistung, Drehmoment, Akku, Kilometerstand, kurze Verlaufsgraphen), das auch alte Tablets
 wie ein iPad Air 1 mit iOS 12 anzeigen. Siehe **[DASHBOARD.md](DASHBOARD.md)**.
 
 ### Voraussetzungen
@@ -340,7 +346,7 @@ GitHub-Repo** bei jedem Compile:
 
 ```yaml
 external_components:
-  - source: github://Xunil99/ha-bosch-ebike@main
+  - source: github://f-fritz/ha-bosch-ebike@main
     components: [bosch_ebike_ldi]
     refresh: 1d
 ```
