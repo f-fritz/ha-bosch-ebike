@@ -11,11 +11,7 @@ Component: [`components/ebike_dashboard`](components/ebike_dashboard).
 Example: the `ebike_dashboard:` block in
 [`example-bridge-mobile.yaml`](example-bridge-mobile.yaml).
 
----
-
-## English
-
-### How it works
+## How it works
 
 The page is plain HTML, ES5 JavaScript and canvas, with no libraries and no
 internet access needed. It reads the `/events` stream of ESPHome's own
@@ -25,7 +21,7 @@ page refreshes as fast as the bike sends data. Nothing is polled.
 The history graphs live only in the browser. They start empty when the page
 loads, and reloading the page clears them.
 
-### Setup
+## Setup
 
 1. `web_server:` must be enabled (the examples already have it).
 2. Give the sensors you want to show an `id:` and add the block:
@@ -52,7 +48,7 @@ loads, and reloading the page clears them.
    `source: { type: local, path: components }`.
 3. Flash, then open `http://<bridge-ip>/dash` on the tablet.
 
-### Bridge CPU and memory load
+## Bridge CPU and memory load
 
 With `system_stats: true` (the default), the top bar also shows the bridge's
 own load, for example `CPU 23 / 4 % · RAM 52 % · free 140 kB (min 96)`:
@@ -70,7 +66,7 @@ endpoint, `<path>/sys` (default `/dash/sys`), every 2 s, so nothing is
 published via MQTT or the native API. Set `system_stats: false` to remove
 both the endpoint and the run time stats.
 
-### On the iPad
+## On the iPad
 
 - The tablet has to be on the **same network** as the bridge: your home WiFi,
   or on a ride the **same phone hotspot** the bridge uses.
@@ -82,7 +78,7 @@ both the endpoint and the run time stats.
 - Tap the top status bar to switch between the dark and light themes. The
   light theme is easier to read in direct sunlight.
 
-### Status line
+## Status line
 
 | Shown | Meaning |
 |---|---|
@@ -93,29 +89,3 @@ both the endpoint and the run time stats.
 
 While the bike or the bridge is offline, the values are dimmed and the graphs
 show a gap.
-
----
-
-## Deutsch
-
-Optionale Seite, die die Bridge selbst unter `http://<bridge-ip>/dash`
-ausliefert: große Anzeigen für Geschwindigkeit, Trittfrequenz, Fahrerleistung,
-Akku und Kilometerstand, dazu kurze Verlaufsgraphen. Läuft auch auf alten
-Geräten wie einem **iPad Air 1 mit iOS 12**.
-
-- Die Seite liest den `/events`-Stream des ESPHome-`web_server`. Jeder neue
-  Sensorwert kommt sofort an, es wird nichts gepollt. `web_server:` muss
-  also aktiv sein.
-- Einrichtung: Sensoren mit `id:` versehen, `ebike_dashboard` bei
-  `external_components` ergänzen und den `ebike_dashboard:`-Block wie oben
-  eintragen (Beispiel in `example-bridge-mobile.yaml`).
-- Das Tablet muss im **selben Netz** wie die Bridge sein (WLAN daheim bzw.
-  unterwegs **derselbe Handy-Hotspot**).
-- Safari > Teilen > **Zum Home-Bildschirm** startet die Seite im Vollbild.
-  *Automatische Sperre* auf **Nie** stellen, sonst geht das Display aus.
-- Mit `system_stats: true` (Standard) zeigt die Statusleiste zusätzlich die
-  CPU-Last pro Kern und die RAM-Belegung der Bridge. Die Werte kommen von
-  einem eigenen JSON-Endpunkt (`/dash/sys`), nicht von Sensoren, und gehen
-  daher **nicht** über MQTT.
-- Tipp auf die obere Statusleiste wechselt zwischen hellem und dunklem
-  Design.
