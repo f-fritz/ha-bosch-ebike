@@ -186,7 +186,6 @@ checked against the owner's values, since some units in that report are off
 | `0x00b4` | TOTAL_ENERGY | 0.1 Wh | `battery_capacity` | 5000 = 500.0 Wh (scale matches the cloud value) |
 | `0x00d8` | STATE_OF_HEALTH | % | `battery_health` | 90 (matches the USB report) |
 | `0x0096` | NUMBER_OF_FULL_CHARGE_CYCLES | 0.1 | `charge_cycles` | 400 = 40.0 (scale matches the owner's value) |
-
 | `0x00b0` / `0x00b1` | FULL_CHARGE_CYCLES_ON_BIKE / _OFF_BIKE | 0.1 | `charge_cycles_on_bike` / `_off_bike` | 25.0 / 15.0 (sum = full charge cycles) |
 | `0x0091` | REMAINING_ENERGY_FOR_RIDER | 0.1 Wh | `remaining_energy_for_rider` | 300.0 Wh, falls slowly while switched on |
 | `0x0092` | REMAINING_ENERGY | 0.1 Wh | `remaining_energy` | 310.0 Wh (USB only so far) |
@@ -208,7 +207,7 @@ read cycle, so it shows the mode at the last read, not live.
 ### Confidence
 
 - Verified: the read works over the bridge with the existing LDI bond, and
-  the raw value matches the Flow app (20000 → 20.0 kWh).
+  the raw value matches the Flow app.
 - Verified: the assist mode distances match the Flow app and sum to the
   odometer.
 - Not yet verified: the Wh scale beyond that single match. A second reading
